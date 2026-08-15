@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from .fidelity import validate_masked_edit
+from .io import atomic_write_json, read_jsonl
+from .rewards import NEEDS_REVIEW, normalized_edit_distance
+
+
+def score_predictions(predictions_path: Path, output_path: Path) -> dict[str, Any]:
+    count = 0
+    fidelity_passes = 0
+    copies = 0
+    abstentions = 0
+    fallback_count = 0
+    safety_abstention_count = 0
+    edit_distance_sum = 0.0
+    violations: Counter[str] = Counter()
+    for row in read_jsonl(predictions_path):
+        source = row.get("source_masked")
+        candidate = row.get("selected_masked")
+        placeholders = row.get("expected_placeholders", [])
+        if not isinstance(source, str) or not isinstance(candidate, str):
+            continue
+        count += 1
+        fallback_count += int(bool(row.get("used_original_fallback", False)))
+        safety_abstention_count += int(bool(row.get("used_safety_abstention", False)))
+        if row.get("selection_reason") == "source_protection_failed":
+            violations["source_protection_failed"] += 1
+        if candidate == NEEDS_REVIEW:
+            abstentions += 1
+            continue
+        result = validate_masked_edit(source, candidate, placeholders)
+        fidelity_passes += int(result.passed)
+        violations.update(result.reasons)
+        copies += int(source == candidate)
+        edit_distance_sum += normalized_edit_distance(source, candidate)
+    denominator = max(1, count)
+    metrics = {
+        "examples": count,
+        "deterministic_fidelity_pass_rate": fidelity_passes / denominator,
+        "copy_rate": copies / denominator,
+        "abstention_rate": abstentions / denominator,
+        "original_fallback_rate": fallback_count / denominator,
+        "safety_abstention_rate": safety_abstention_count / denominator,
+        "mean_normalized_edit_distance": edit_distance_sum / denominator,
+        "violation_counts": dict(sorted(violations.items())),
+        "notice": (
+            "Deterministic fidelity is necessary but not semantic equivalence; "
+            "use the blinded human test set for promotion."
+        ),
+    }
+    atomic_write_json(output_path, metrics)
+    return metrics

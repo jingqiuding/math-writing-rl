@@ -1,0 +1,1 @@
+{"after_text":"Assume $x>0$; then $x^2>0$.","automatic_flags":["synthetic_fixture","human_fidelity_review_required"],"before_text":"Assume $x>0$. The inequality $x^2>0$ follows clearly.","example_id":"synthetic-equivalence-001","paper_id":"synthetic-paper-001","provenance":{"notice":"Entirely synthetic; not derived from OpenReview."},"review_evidence":[],"schema_version":1}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "glm4-9b-0414",
+  "model_id": "zai-org/GLM-4-9B-0414",
+  "revision": "main",
+  "family": "glm4",
+  "license": "MIT",
+  "dtype": "bfloat16",
+  "trust_remote_code": false,
+  "attn_implementation": "sdpa",
+  "eos_token": null,
+  "pad_token": null,
+  "chat_template_kwargs": {}
+}

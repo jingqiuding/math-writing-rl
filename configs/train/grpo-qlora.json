@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "stage": "grpo",
+  "dataset_dir": "data/processed",
+  "output_dir": "runs/grpo",
+  "seed": 42,
+  "require_cuda": true,
+  "initial_adapter_path": "runs/dpo/adapter",
+  "resume_from_checkpoint": null,
+  "quantization": {
+    "enabled": true,
+    "bits": 4,
+    "quant_type": "nf4",
+    "compute_dtype": "bfloat16",
+    "double_quant": true
+  },
+  "lora": {"enabled": false},
+  "trainer": {
+    "num_train_epochs": 1,
+    "learning_rate": 0.00001,
+    "per_device_train_batch_size": 4,
+    "world_size_hint": 1,
+    "gradient_accumulation_steps": 4,
+    "gradient_checkpointing": true,
+    "bf16": true,
+    "num_generations": 4,
+    "max_completion_length": 512,
+    "beta": 0.001,
+    "loss_type": "dapo",
+    "scale_rewards": "batch",
+    "mask_truncated_completions": true,
+    "eval_strategy": "steps",
+    "eval_steps": 50,
+    "save_strategy": "steps",
+    "save_steps": 50,
+    "logging_steps": 5,
+    "save_total_limit": 2,
+    "report_to": "none"
+  },
+  "reward": {
+    "invalid_reward": -2.0,
+    "edit_distance_penalty": 0.03,
+    "preserve_numbers": true,
+    "preserve_logic_tokens": true,
+    "allow_heuristic_for_smoke_test": false,
+    "style_model": {
+      "model_id": "Qwen/Qwen2.5-7B-Instruct",
+      "revision": "main",
+      "adapter_path": "runs/reward/adapter",
+      "device": "cuda:1",
+      "dtype": "bfloat16",
+      "load_in_4bit": true,
+      "quant_type": "nf4",
+      "compute_dtype": "bfloat16",
+      "double_quant": true,
+      "chat_template_kwargs": {},
+      "maximum_length": 2048,
+      "temperature": 1.0
+    }
+  }
+}

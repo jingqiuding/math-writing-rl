@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "deepseek-r1-distill-qwen-7b",
+  "model_id": "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B",
+  "revision": "main",
+  "family": "qwen2",
+  "license": "MIT",
+  "dtype": "bfloat16",
+  "trust_remote_code": false,
+  "attn_implementation": "sdpa",
+  "eos_token": null,
+  "pad_token": null,
+  "chat_template_kwargs": {},
+  "supports_direct_generation": false
+}

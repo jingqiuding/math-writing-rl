@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "qwen2.5-7b-instruct",
+  "model_id": "Qwen/Qwen2.5-7B-Instruct",
+  "revision": "main",
+  "family": "qwen2",
+  "license": "Apache-2.0",
+  "dtype": "bfloat16",
+  "trust_remote_code": false,
+  "attn_implementation": "sdpa",
+  "eos_token": "<|im_end|>",
+  "pad_token": "<|endoftext|>",
+  "chat_template_kwargs": {}
+}

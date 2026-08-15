@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "math-writing-rl"
+version = "0.1.0"
+description = "Constrained post-training for mathematical-writing editors"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Math Writing RL contributors" }]
+dependencies = []
+
+[project.optional-dependencies]
+train = [
+  "accelerate==1.14.0",
+  "bitsandbytes==0.50.1; platform_system == 'Linux'",
+  "datasets==5.0.1",
+  "peft==0.20.0",
+  "transformers==5.15.0",
+  "trl==1.10.0",
+]
+dev = [
+  "pytest>=8.3,<10",
+]
+
+[project.scripts]
+math-writing-rl = "mathwriting_rl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

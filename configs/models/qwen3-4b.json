@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "qwen3-4b",
+  "model_id": "Qwen/Qwen3-4B",
+  "revision": "main",
+  "family": "qwen3",
+  "license": "Apache-2.0",
+  "dtype": "bfloat16",
+  "trust_remote_code": false,
+  "attn_implementation": "sdpa",
+  "eos_token": "<|im_end|>",
+  "pad_token": "<|endoftext|>",
+  "chat_template_kwargs": {"enable_thinking": false}
+}

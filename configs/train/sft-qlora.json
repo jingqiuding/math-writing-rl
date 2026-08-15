@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "stage": "sft",
+  "dataset_dir": "data/processed",
+  "output_dir": "runs/sft",
+  "seed": 42,
+  "require_cuda": true,
+  "initial_adapter_path": null,
+  "resume_from_checkpoint": null,
+  "quantization": {
+    "enabled": true,
+    "bits": 4,
+    "quant_type": "nf4",
+    "compute_dtype": "bfloat16",
+    "double_quant": true
+  },
+  "lora": {
+    "enabled": true,
+    "r": 32,
+    "alpha": 64,
+    "dropout": 0.05,
+    "target_modules": "all-linear",
+    "bias": "none"
+  },
+  "trainer": {
+    "num_train_epochs": 2,
+    "learning_rate": 0.0002,
+    "per_device_train_batch_size": 2,
+    "per_device_eval_batch_size": 2,
+    "gradient_accumulation_steps": 8,
+    "gradient_checkpointing": true,
+    "bf16": true,
+    "max_length": 2048,
+    "completion_only_loss": true,
+    "packing": false,
+    "eval_strategy": "steps",
+    "eval_steps": 100,
+    "save_strategy": "steps",
+    "save_steps": 100,
+    "logging_steps": 5,
+    "save_total_limit": 2,
+    "report_to": "none"
+  },
+  "reward": {}
+}

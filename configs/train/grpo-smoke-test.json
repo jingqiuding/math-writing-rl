@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "stage": "grpo",
+  "dataset_dir": "data/processed",
+  "output_dir": "runs/grpo-smoke",
+  "seed": 42,
+  "require_cuda": false,
+  "initial_adapter_path": null,
+  "resume_from_checkpoint": null,
+  "quantization": {"enabled": false},
+  "lora": {"enabled": true, "r": 4, "alpha": 8, "target_modules": "all-linear"},
+  "trainer": {
+    "max_steps": 1,
+    "learning_rate": 0.00001,
+    "per_device_train_batch_size": 2,
+    "world_size_hint": 1,
+    "gradient_accumulation_steps": 1,
+    "num_generations": 2,
+    "max_completion_length": 32,
+    "report_to": "none"
+  },
+  "reward": {
+    "invalid_reward": -2.0,
+    "allow_heuristic_for_smoke_test": true
+  }
+}
