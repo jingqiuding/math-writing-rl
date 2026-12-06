@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f6f0">
+  <title>Margin · Math writing editor</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span>Margin</div>
+      <details id="model-info">
+        <summary><span id="model-dot" class="dot"></span><span id="model-state">Checking model</span><span class="chevron" aria-hidden="true"></span></summary>
+        <div class="model-popover">
+          <strong>Local model</strong>
+          <dl><dt>Checkpoint</dt><dd id="checkpoint">Loading…</dd><dt>Adapter</dt><dd id="adapter">Loading…</dd></dl>
+          <p id="model-detail"></p>
+          <button id="refresh" class="text-button" type="button">Refresh status</button>
+        </div>
+      </details>
+    </div>
+  </header>
+  <main class="frame">
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">Polish a <em>passage.</em></h1>
+      <p>Paste a paragraph of mathematical writing and choose which edits to keep.</p>
+    </section>
+    <div class="workbench">
+      <section class="panel passage-panel" aria-labelledby="passage-title">
+        <header class="panel-head">
+          <h2 id="passage-title">Passage</h2>
+          <button id="example" class="text-button" type="button">Try an example <span aria-hidden="true">↗</span></button>
+        </header>
+        <div class="view-tabs" role="tablist" aria-label="Passage view">
+          <button type="button" id="draft-tab" role="tab" aria-controls="draft-view" aria-selected="true">Draft</button>
+          <button type="button" id="review-tab" role="tab" aria-controls="review-view" aria-selected="false" tabindex="-1">Reviewed text</button>
+        </div>
+        <div id="draft-view" class="writing-view" role="tabpanel" aria-labelledby="draft-tab">
+          <label for="draft" class="visually-hidden">Draft passage</label>
+          <textarea id="draft" spellcheck="false" aria-describedby="limit-text" placeholder="Paste your passage here…"></textarea>
+        </div>
+        <div id="review-view" class="writing-view" role="tabpanel" aria-labelledby="review-tab" hidden>
+          <div id="reviewed" tabindex="0" aria-label="Reviewed passage"></div>
+        </div>
+        <div class="panel-footer">
+          <div id="limit-text" class="counter"><span id="word-count">0 words</span><span id="length-count">0 / 4,000 characters</span></div>
+          <button id="suggest" class="primary-button" type="button" disabled>Suggest edits <span aria-hidden="true">→</span></button>
+          <button id="copy" class="primary-button" type="button" hidden disabled>Copy reviewed text</button>
+        </div>
+      </section>
+      <section class="panel suggestions-panel" aria-labelledby="suggestions-title">
+        <header class="panel-head">
+          <h2 id="suggestions-title">Suggestions</h2>
+          <span class="count-pill" id="suggestion-count" aria-label="0 suggestions">0</span>
+        </header>
+        <div class="suggestions-body" id="suggestions-body"></div>
+      </section>
+    </div>
+    <p class="feedback" id="feedback" role="status" aria-live="polite"></p>
+    <noscript>This editor requires JavaScript to request and review suggestions.</noscript>
+  </main>
+</body>
+</html>

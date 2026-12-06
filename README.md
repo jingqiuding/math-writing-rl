@@ -19,6 +19,38 @@ signals only create annotation candidates. Human mathematical-fidelity review an
 blinded writing-preference annotation are required before an example enters a
 training dataset.
 
+## Try Margin, the local writing editor
+
+Paste a mathematical passage of up to 4,000 characters into Margin to review the
+editor's proposed wording. Accept, dismiss or undo individual edits, then copy the
+reviewed passage. The browser and model run locally. Checks cover formulas,
+citations and selected changes of claim. Readers make the final decision about
+mathematical meaning.
+
+To generate suggestions, use Python 3.11+, a local `llama-server` (tested with
+llama.cpp build b12776), and two GGUF files. The tested base is the Q8_0 conversion
+of **allenai/OLMo-2-1124-7B-Instruct** at revision
+`470b1fba1ae01581f270116362ee4aa1b97f4c84`. The tested editor uses
+`tcs-sft-broad-v1.f32.gguf`, a LoRA adapter trained on 1,954 theoretical CS
+revision pairs. Obtain the trained adapter separately from the project maintainer,
+or supply your own compatible OLMo editing adapter converted to GGUF.
+[Base checkpoint](https://huggingface.co/allenai/OLMo-2-1124-7B-Instruct/tree/470b1fba1ae01581f270116362ee4aa1b97f4c84) ·
+[llama.cpp runtime](https://github.com/ggml-org/llama.cpp)
+
+From the repository root, set the paths for your installation and start the app.
+
+```bash
+export POLISH_LLAMA_SERVER=/path/to/llama-server
+export POLISH_BASE_GGUF=/path/to/OLMo-2-1124-7B-Instruct.Q8_0.gguf
+export POLISH_ADAPTER_GGUF=/path/to/tcs-sft-broad-v1.f32.gguf
+PYTHONPATH=src python3 -m mathwriting_rl.polish_app
+```
+
+Open [Margin](http://127.0.0.1:8765/), choose **Try an example**, then
+**Suggest edits**. The first request loads the model. Use `--port` to change the
+local port or press Ctrl+C in the terminal to stop it. After package installation,
+`math-writing-polish` starts the same app.
+
 ## What is implemented
 
 - Validation of schema-v1 output from the companion OpenReview collector.

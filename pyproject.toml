@@ -27,9 +27,13 @@ dev = [
 
 [project.scripts]
 math-writing-rl = "mathwriting_rl.cli:main"
+math-writing-polish = "mathwriting_rl.polish_app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+mathwriting_rl = ["polish_ui/*.html", "polish_ui/*.css", "polish_ui/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
