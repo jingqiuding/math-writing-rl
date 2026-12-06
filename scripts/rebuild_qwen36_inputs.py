@@ -25,13 +25,13 @@ SOURCES = {
     ),
 }
 CATEGORIES = ["cs.CC", "cs.CG", "cs.DM", "cs.DS", "cs.FL", "cs.GT", "cs.LO"]
-DIGESTS = {
-    "dataset/manifest.json": "4fcef842deafd5023d06d15d4d485e92401072a558555ab3d8a8e6e2ed04c97f",
-    "dataset/sft/train.jsonl": "ec3c64f08dd541fd00e7fbad90396bdf15e1c3bbea409cf51ba0cb1c41699e36",
-    "dataset/sft/validation.jsonl": "61c253347b080d86dfe92e8348fbcc7532b3e5ed5d3669ecca0d74a1d900f51f",
-    "dataset/sft/test.jsonl": "96382357f6a9bbb299b2bc1888ea4895a4c281a0c12e6cd7470d579e1898e1d7",
-    "cohort.jsonl": "5839bffe11cdee18ccb09cfbb3692419b9f506b0b38d66fd5c302c9c67348342",
+DATASET_DIGESTS = {
+    "manifest.json": "4fcef842deafd5023d06d15d4d485e92401072a558555ab3d8a8e6e2ed04c97f",
+    "sft/train.jsonl": "ec3c64f08dd541fd00e7fbad90396bdf15e1c3bbea409cf51ba0cb1c41699e36",
+    "sft/validation.jsonl": "61c253347b080d86dfe92e8348fbcc7532b3e5ed5d3669ecca0d74a1d900f51f",
+    "sft/test.jsonl": "96382357f6a9bbb299b2bc1888ea4895a4c281a0c12e6cd7470d579e1898e1d7",
 }
+COHORT_DIGEST = "5839bffe11cdee18ccb09cfbb3692419b9f506b0b38d66fd5c302c9c67348342"
 # Recorded order, indexed from zero in the digest-verified test shard.
 COHORT_INDICES = (
     78, 157, 85, 30, 122, 174, 103, 70, 111, 129, 137, 31, 133, 49, 53, 138,
@@ -40,13 +40,13 @@ COHORT_INDICES = (
 )
 
 
-def verify(path, expected):
+def verify(path: Path, expected: str) -> None:
     actual = sha256_file(path)
     if actual != expected:
         raise ValueError(f"SHA-256 mismatch for {path}: expected {expected}, got {actual}")
 
 
-def get_source(raw_dir, name, download):
+def get_source(raw_dir: Path, name: str, download: bool) -> Path:
     location, digest = SOURCES[name]
     path = raw_dir / name
     if path.exists():
@@ -65,7 +65,7 @@ def get_source(raw_dir, name, download):
     return path
 
 
-def cohort_record(row):
+def cohort_record(row: dict) -> dict:
     return {
         "id": row["id"],
         "group_id": row["group_id"],
@@ -77,7 +77,7 @@ def cohort_record(row):
     }
 
 
-def rebuild(raw_dir, out, download):
+def rebuild(raw_dir: Path, out: Path, download: bool) -> None:
     if out.exists():
         raise FileExistsError(f"Choose a new output directory: {out}")
     revisions = get_source(raw_dir, REVISIONS, download)
@@ -85,15 +85,14 @@ def rebuild(raw_dir, out, download):
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "rebuilt"
+        dataset = stage / "dataset"
         print("Rebuilding shards from verified inputs", flush=True)
-        prepare_earlyscirev(revisions, metadata, stage / "dataset", categories=CATEGORIES,
-                           author_targets=True)
-        for name, digest in DIGESTS.items():
-            if name != "cohort.jsonl":
-                verify(stage / name, digest)
-        test = list(read_jsonl(stage / "dataset/sft/test.jsonl"))
+        prepare_earlyscirev(revisions, metadata, dataset, categories=CATEGORIES, author_targets=True)
+        for name, digest in DATASET_DIGESTS.items():
+            verify(dataset / name, digest)
+        test = list(read_jsonl(dataset / "sft/test.jsonl"))
         atomic_write_jsonl(stage / "cohort.jsonl", (cohort_record(test[i]) for i in COHORT_INDICES))
-        verify(stage / "cohort.jsonl", DIGESTS["cohort.jsonl"])
+        verify(stage / "cohort.jsonl", COHORT_DIGEST)
         stage.rename(out)
     print(f"Verified the manifest, all three SFT shards, and the 35 source-only inputs in {out}")
 
