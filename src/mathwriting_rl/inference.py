@@ -7,6 +7,7 @@ from typing import Any, Mapping
 from .config import ModelConfig, load_model_config, validate_model_stage
 from .datasets import editor_prompt
 from .io import atomic_write_jsonl, read_json, read_jsonl
+from .model_loading import load_causal_editor
 from .protection import ProtectionError, protect_latex, restore_latex
 from .rewards import ConstrainedWritingReward, ConservativeHeuristicScorer, NEEDS_REVIEW
 from .style_model import style_scorer_from_config
@@ -28,7 +29,7 @@ def _load_editor(
 ) -> tuple[Any, Any, Any]:
     try:
         import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+        from transformers import AutoTokenizer, BitsAndBytesConfig
     except ImportError as exc:
         raise RuntimeError("training dependencies are required for model inference") from exc
     tokenizer = AutoTokenizer.from_pretrained(
@@ -56,7 +57,7 @@ def _load_editor(
             bnb_4bit_compute_dtype=_torch_dtype(torch, model.dtype),
             bnb_4bit_use_double_quant=True,
         )
-    editor = AutoModelForCausalLM.from_pretrained(model.model_id, **kwargs)
+    editor = load_causal_editor(model, **kwargs)
     if adapter_path:
         try:
             from peft import PeftModel
@@ -64,6 +65,52 @@ def _load_editor(
             raise RuntimeError("peft is required to load an editor adapter") from exc
         editor = PeftModel.from_pretrained(editor, adapter_path)
     return editor.eval(), tokenizer, torch
+
+
+def generate_candidates(
+    editor: Any, tokenizer: Any, torch: Any, model_config: ModelConfig, prompt_text: str,
+    *, maximum_new_tokens: int, candidates: int = 1, temperature: float = 0.7,
+) -> list[str]:
+    messages = [{"role": "user", "content": prompt_text}]
+    encoded = tokenizer.apply_chat_template(
+        messages,
+        tokenize=True,
+        add_generation_prompt=True,
+        return_tensors="pt",
+        return_dict=True,
+        **model_config.chat_template_kwargs,
+    )
+    if isinstance(encoded, Mapping):
+        input_ids = encoded["input_ids"]
+        attention_mask = encoded.get("attention_mask")
+    else:
+        input_ids = encoded
+        attention_mask = torch.ones_like(input_ids)
+    device = editor.get_input_embeddings().weight.device
+    input_ids = input_ids.to(device)
+    attention_mask = attention_mask.to(device) if attention_mask is not None else None
+    generation_kwargs: dict[str, Any] = {
+        "input_ids": input_ids,
+        "attention_mask": attention_mask,
+        "max_new_tokens": maximum_new_tokens,
+        "do_sample": candidates > 1,
+        "num_return_sequences": candidates,
+        "pad_token_id": tokenizer.pad_token_id,
+        "eos_token_id": tokenizer.eos_token_id,
+    }
+    if model_config.family == "qwen3_5":
+        # The native chat checkpoint also ends generations at <|endoftext|>.
+        stop_ids = editor.generation_config.eos_token_id
+        if isinstance(stop_ids, list):
+            generation_kwargs["eos_token_id"] = list(dict.fromkeys([tokenizer.eos_token_id, *stop_ids]))
+    if candidates > 1:
+        generation_kwargs["temperature"] = temperature
+    with torch.inference_mode():
+        generated = editor.generate(**generation_kwargs)
+    prompt_length = input_ids.shape[-1]
+    return tokenizer.batch_decode(
+        generated[:, prompt_length:], skip_special_tokens=True
+    )
 
 
 def _reward_from_config(path: Path | None) -> ConstrainedWritingReward:
@@ -169,40 +216,9 @@ def edit_jsonl(
             )
             continue
         prompt_text = editor_prompt(protected.masked, protected.mapping_text())
-        messages = [{"role": "user", "content": prompt_text}]
-        encoded = tokenizer.apply_chat_template(
-            messages,
-            tokenize=True,
-            add_generation_prompt=True,
-            return_tensors="pt",
-            return_dict=True,
-            **model_config.chat_template_kwargs,
-        )
-        if isinstance(encoded, Mapping):
-            input_ids = encoded["input_ids"]
-            attention_mask = encoded.get("attention_mask")
-        else:
-            input_ids = encoded
-            attention_mask = torch.ones_like(input_ids)
-        device = editor.get_input_embeddings().weight.device
-        input_ids = input_ids.to(device)
-        attention_mask = attention_mask.to(device) if attention_mask is not None else None
-        generation_kwargs: dict[str, Any] = {
-            "input_ids": input_ids,
-            "attention_mask": attention_mask,
-            "max_new_tokens": maximum_new_tokens,
-            "do_sample": candidates > 1,
-            "num_return_sequences": candidates,
-            "pad_token_id": tokenizer.pad_token_id,
-            "eos_token_id": tokenizer.eos_token_id,
-        }
-        if candidates > 1:
-            generation_kwargs["temperature"] = temperature
-        with torch.inference_mode():
-            generated = editor.generate(**generation_kwargs)
-        prompt_length = input_ids.shape[-1]
-        decoded = tokenizer.batch_decode(
-            generated[:, prompt_length:], skip_special_tokens=True
+        decoded = generate_candidates(
+            editor, tokenizer, torch, model_config, prompt_text,
+            maximum_new_tokens=maximum_new_tokens, candidates=candidates, temperature=temperature,
         )
         scored: list[dict[str, Any]] = []
         copy_reward, copy_details = reward.score_one(

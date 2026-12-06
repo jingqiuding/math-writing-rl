@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "qwen3.6-27b-tcs-editor",
+  "model_id": "Qwen/Qwen3.6-27B",
+  "revision": "1cda14dd71a3f47115850eb790f416f165da1cb5",
+  "family": "qwen3_5",
+  "license": "Apache-2.0",
+  "dtype": "bfloat16",
+  "trust_remote_code": false,
+  "attn_implementation": "sdpa",
+  "eos_token": "<|im_end|>",
+  "pad_token": "<|endoftext|>",
+  "chat_template_kwargs": {"enable_thinking": false}
+}

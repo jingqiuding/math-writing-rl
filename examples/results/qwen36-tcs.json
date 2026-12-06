@@ -1,0 +1,65 @@
+{
+  "checkpoint": "Qwen/Qwen3.6-27B",
+  "training": {
+    "epoch": 1.0,
+    "train_loss": 0.7224348236711657,
+    "train_runtime": 1875.7179,
+    "train_examples": 1954,
+    "eval_examples": 230,
+    "train_steps_per_second": 0.131
+  },
+  "optimizer_updates": 245,
+  "reference_completion_validation": {
+    "measured_points": [
+      {
+        "step": 0,
+        "eval_loss": 1.182889699935913,
+        "eval_mean_token_accuracy": 0.7861218837292298
+      },
+      {
+        "step": 245,
+        "eval_loss": 0.8128407597541809,
+        "eval_mean_token_accuracy": 0.8152603139048037
+      }
+    ],
+    "loss_delta_end_minus_start": -0.3700489401817322,
+    "relative_loss_reduction_percent": 31.283469642332737
+  },
+  "actual_generation": {
+    "base": {
+      "papers": 35,
+      "raw_generation_outcomes": {
+        "changed": 34,
+        "invalid_placeholders": 1
+      },
+      "deterministic_check_failures": 14,
+      "selector_delivered_original": 32,
+      "generation_gate_failed_papers": 14,
+      "gate_failure_reasons_by_paper": {
+        "logic_tokens_changed": 11,
+        "missing_placeholders": 1,
+        "new_or_raw_latex_span": 1,
+        "number_tokens_changed": 2,
+        "placeholder_order_changed": 1,
+        "raw_tex_commands_changed": 2
+      }
+    },
+    "sft": {
+      "papers": 35,
+      "raw_generation_outcomes": {
+        "changed": 10,
+        "exact_copy": 16,
+        "whitespace_only": 9
+      },
+      "deterministic_check_failures": 0,
+      "selector_delivered_original": 35,
+      "generation_gate_failed_papers": 0,
+      "gate_failure_reasons_by_paper": {}
+    },
+    "matched_papers": 35,
+    "identical_raw_generations": 0,
+    "restored_identical_pairs": 0,
+    "cohort_sha256": "5839bffe11cdee18ccb09cfbb3692419b9f506b0b38d66fd5c302c9c67348342"
+  },
+  "interpretation": "Validation loss measures prediction of author revisions. Raw generation counts and deterministic checks describe model behavior. Establishing readability improvement requires independent reader judgments."
+}

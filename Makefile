@@ -58,6 +58,9 @@ validate-configs:
 			esac; \
 		done; \
 	done
+	@PYTHONPATH=src $(PYTHON) -m mathwriting_rl validate-config \
+		--model-config configs/experiments/qwen36-tcs/model.json \
+		--train-config configs/experiments/qwen36-tcs/sft.json >/dev/null
 	@echo "All supported pairs validate; restricted DeepSeek generation pairs fail closed."
 
 ci: compile validate-configs test

@@ -5,6 +5,29 @@ from typing import Any, Mapping
 from .config import ModelConfig, TrainConfig
 
 
+def load_causal_editor(model: ModelConfig, **kwargs: Any) -> Any:
+    """Load a text editor, including the decoder from a multimodal Qwen checkpoint."""
+    if model.family == "qwen3_5":
+        from transformers import Qwen3_5ForCausalLM
+
+        # This class reads the nested text_config and maps model.language_model.*
+        # to model.*. Check that every decoder tensor was actually restored.
+        editor, load_info = Qwen3_5ForCausalLM.from_pretrained(
+            model.model_id, output_loading_info=True, **kwargs
+        )
+        incomplete = [
+            key for field in ("missing_keys", "mismatched_keys")
+            for key in load_info.get(field, ())
+        ]
+        if incomplete:
+            raise ValueError(f"Qwen text checkpoint has uninitialized tensors: {incomplete[:5]}")
+        return editor
+
+    from transformers import AutoModelForCausalLM
+
+    return AutoModelForCausalLM.from_pretrained(model.model_id, **kwargs)
+
+
 def continue_trainable_adapter(
     imports: Mapping[str, Any],
     model: ModelConfig,
@@ -19,7 +42,6 @@ def continue_trainable_adapter(
         raise ValueError("reward-model training cannot continue a causal-LM adapter")
     try:
         from peft import PeftModel, prepare_model_for_kbit_training
-        from transformers import AutoModelForCausalLM
     except ImportError as exc:
         raise RuntimeError("transformers and peft are required to continue an adapter") from exc
     torch = imports["torch"]
@@ -37,7 +59,7 @@ def continue_trainable_adapter(
         kwargs["quantization_config"] = quantization
     if model.attn_implementation:
         kwargs["attn_implementation"] = model.attn_implementation
-    base = AutoModelForCausalLM.from_pretrained(model.model_id, **kwargs)
+    base = load_causal_editor(model, **kwargs)
     if quantization is not None:
         base = prepare_model_for_kbit_training(
             base,

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "stage": "sft",
+  "dataset_dir": "runs/qwen36-tcs-v1/inputs/dataset",
+  "output_dir": "runs/qwen36-tcs-v1/sft",
+  "seed": 42,
+  "require_cuda": true,
+  "quantization": {
+    "enabled": true,
+    "bits": 4,
+    "quant_type": "nf4",
+    "compute_dtype": "bfloat16",
+    "double_quant": true
+  },
+  "lora": {
+    "enabled": true,
+    "r": 16,
+    "alpha": 32,
+    "dropout": 0.05,
+    "target_modules": "all-linear"
+  },
+  "trainer": {
+    "num_train_epochs": 1,
+    "per_device_train_batch_size": 1,
+    "per_device_eval_batch_size": 1,
+    "gradient_accumulation_steps": 8,
+    "learning_rate": 0.0001,
+    "bf16": true,
+    "max_length": 2560,
+    "completion_only_loss": true,
+    "packing": false,
+    "gradient_checkpointing": true,
+    "eval_strategy": "epoch",
+    "eval_on_start": true,
+    "save_strategy": "epoch",
+    "logging_steps": 1,
+    "report_to": "none"
+  }
+}
