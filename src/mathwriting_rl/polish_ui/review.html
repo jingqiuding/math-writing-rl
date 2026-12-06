@@ -23,6 +23,38 @@
       <h1>Review an <em>argument.</em></h1>
       <p>Check a proof step, find related work, or explore a shorter argument.</p>
     </header>
+    <section class="panel reviewer-settings" id="model-settings" aria-labelledby="settings-title">
+      <header>
+        <div>
+          <h2 id="settings-title">Review model</h2>
+          <p id="settings-current" class="field-hint">Choose the model that will read your excerpt.</p>
+        </div>
+        <button type="button" id="change-model" class="text-button" aria-controls="settings-form" aria-expanded="true" hidden>Change model</button>
+      </header>
+      <form id="settings-form" autocomplete="off">
+        <div class="settings-grid">
+          <div>
+            <label for="model-id">Model ID</label>
+            <input id="model-id" type="text" required spellcheck="false" autocapitalize="none" placeholder="Model ID from your provider">
+          </div>
+          <div>
+            <label for="provider-url">Provider base URL <span>(optional)</span></label>
+            <input id="provider-url" type="url" spellcheck="false" autocapitalize="none" aria-describedby="provider-hint" placeholder="https://api.openai.com/v1">
+            <p id="provider-hint" class="field-hint">Defaults to OpenAI. Use HTTPS for remote providers.</p>
+          </div>
+          <div>
+            <label for="provider-key">API key</label>
+            <input id="provider-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-hint">
+            <p id="key-hint" class="field-hint">Enter a key for the selected provider.</p>
+          </div>
+        </div>
+        <div class="settings-actions">
+          <p class="field-hint">Settings last until the local server restarts.</p>
+          <button class="primary-button" id="save-model" type="submit">Save model</button>
+        </div>
+      </form>
+      <p id="settings-feedback" class="settings-feedback" role="status" aria-live="polite"></p>
+    </section>
     <div class="workbench review-workbench">
       <form class="panel" id="review-form">
         <header class="panel-head">

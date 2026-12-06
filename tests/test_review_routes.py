@@ -4,6 +4,7 @@ from threading import Thread
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from mathwriting_rl.manuscript_review import Reviewer
 from mathwriting_rl.polish_app import PolishServer
 
 
@@ -29,6 +30,40 @@ class ReviewRouteTests(TestCase):
         conn.request(method, path, json.dumps(body) if body is not None else None, headers)
         response = conn.getresponse()
         return response.status, response.read()
+
+    def test_save_model_id_replaces_reviewer_without_sending_passage_or_echoing_key(self):
+        self.server.reviewer = Reviewer()
+        route = "/api/review/settings"
+        settings = {"model": "my-proof-reviewer", "base_url": "https://provider.example/v1",
+                    "api_key": "test-only-credential"}
+        status, body = self.request("POST", route, settings)
+        self.assertEqual(status, 200)
+        self.assertNotIn(b"test-only-credential", body)
+        saved = json.loads(body)
+        self.assertEqual(saved["model"], settings["model"])
+        self.assertTrue(saved["ready"])
+        self.assertTrue(saved["has_key"])
+        self.assertEqual(saved, json.loads(self.request("GET", "/api/review/status")[1]))
+        with self.server.review_lock:
+            self.assertEqual(self.request("POST", route, settings)[0], 409)
+        self.assertEqual(self.request("POST", route, settings, Origin="https://elsewhere.example")[0], 403)
+        self.assertEqual(self.request("POST", route, {"model": 12})[0], 400)
+        self.assertEqual(saved, self.server.reviewer.status())
+        code, body = self.request("POST", route, {"model": "my-proof-reviewer", "base_url": ""})
+        self.assertEqual(code, 200)
+        public = json.loads(body)
+        self.assertEqual(public["base_url"], "https://api.openai.com/v1")
+        self.assertFalse(public["has_key"])
+        self.assertFalse(public["ready"])
+
+    @patch("mathwriting_rl.polish_app.search_literature")
+    def test_stale_model_selection_never_sends_passage(self, search):
+        status, _ = self.request("POST", "/api/review", {
+            "text": "A claim.", "query": "graph", "target": {"model": "outdated", "base_url": ""}
+        })
+        self.assertEqual(status, 409)
+        self.reviewer.review.assert_not_called()
+        search.assert_not_called()
 
     @patch("mathwriting_rl.polish_app.search_literature")
     def test_only_author_search_terms_go_to_crossref(self, search):

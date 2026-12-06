@@ -59,22 +59,19 @@ passage, explains one issue and gives the author a concrete check or a shorter
 proof. **Locate in excerpt** selects the corresponding text. The worked example
 runs offline and includes a source for the matching theorem.
 
-For a new review, configure a chat-completions endpoint that supports JSON
-object responses. The editor can call a local reasoning model or a hosted
-provider. This example assumes the model is already running on a local server.
-
-```bash
-export MARGIN_REVIEW_BASE_URL=http://127.0.0.1:8000/v1
-export MARGIN_REVIEW_MODEL=your-served-model-id
-PYTHONPATH=src python3 -m mathwriting_rl.polish_app
-```
-
-For a hosted endpoint, set its HTTPS base URL, model ID and
-`MARGIN_REVIEW_API_KEY` in the server environment before starting Margin.
-Open the [review page](http://127.0.0.1:8765/review), paste a passage and its
-assumptions, and optionally add the bibliography and literature search terms.
+Open the [review page](http://127.0.0.1:8765/review). In **Review model**, enter
+the **Model ID** supplied by your provider. For a hosted model, enter its HTTPS
+base URL and API key. For a model already served locally, use its loopback base
+URL (for example, `http://127.0.0.1:8000/v1`) and its served model ID.
+The endpoint must support Chat Completions with JSON object responses.
+Save the settings, then paste a passage and its assumptions. You can also
+add the bibliography and literature search terms.
 **Run review** sends the excerpt and supplied references to the displayed model.
 Only the search terms go to Crossref. A blank search skips literature lookup.
+
+Settings entered in the browser are held in the local server's memory until it
+exits. To supply defaults at startup, set `MARGIN_REVIEW_MODEL`,
+`MARGIN_REVIEW_BASE_URL` and, for a hosted provider, `MARGIN_REVIEW_API_KEY`.
 
 The reviewer can flag a proposed counterexample, a step requiring an additional
 assumption, a possible citation or a simpler argument. Each returned note must

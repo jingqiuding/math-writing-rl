@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import re
+from copy import copy
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -52,6 +53,41 @@ class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # The manuscript and bearer token are meant for the configured endpoint.
         return None
+
+
+def _endpoint(value: str) -> tuple[str, str, bool]:
+    """Normalize authority and trailing slash while preserving the endpoint path."""
+    try:
+        if not isinstance(value, str) or len(value) > 2048 or not value.isprintable():
+            raise ValueError
+        base = value.strip(" ")
+        if (not base.isascii() or any(c.isspace() for c in base) or any(c in base for c in "\\?#")
+                or re.search(r"%(?![0-9A-Fa-f]{2})", base)):
+            raise ValueError
+        url = urlsplit(base)
+        host = url.hostname
+        if (url.scheme not in {"http", "https"} or not host or url.username is not None
+                or url.password is not None or url.netloc.endswith(":") or url.port == 0):
+            raise ValueError
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            if not re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?", host):
+                raise ValueError
+            loopback = host == "localhost"
+        else:
+            loopback = address.is_loopback
+            if address.version == 6:
+                if not re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", url.netloc):
+                    raise ValueError
+                host = f"[{address.compressed}]"
+        if url.scheme == "http" and not loopback:
+            raise ValueError
+        if url.port is not None and url.port != (443 if url.scheme == "https" else 80):
+            host = f"{host}:{url.port}"
+        return f"{url.scheme}://{host}{url.path.rstrip('/')}", host, loopback
+    except ValueError:
+        raise ValueError("Use a valid HTTPS base URL or a loopback HTTP base URL without credentials, a query or a fragment.") from None
 
 
 def _already_cited(source: dict, bibliography: str) -> bool:
@@ -109,40 +145,45 @@ class Reviewer:
     """Call one configured OpenAI-compatible chat-completions endpoint."""
 
     def __init__(self):
-        self.model = os.getenv("MARGIN_REVIEW_MODEL", "").strip()
-        self._key = os.getenv("MARGIN_REVIEW_API_KEY", "").strip()
-        base = os.getenv("MARGIN_REVIEW_BASE_URL", "https://api.openai.com/v1").strip()
+        self.base_url = ""
         self.host = ""
-        self._error = ""
-        loopback = False
+        self.model = ""
+        self._key = ""
         try:
-            url = urlsplit(base)
-            if (not url.hostname or url.username is not None or url.password is not None
-                    or url.scheme not in {"http", "https"} or url.query or url.fragment
-                    or url.port == 0 or any(ch.isspace() for ch in base)):
-                raise ValueError
-            try:
-                loopback = ipaddress.ip_address(url.hostname).is_loopback
-            except ValueError:
-                loopback = url.hostname == "localhost"
-            if url.scheme == "http" and not loopback:
-                raise ValueError
-            self.host = url.netloc
-        except ValueError:
-            self._error = "Set MARGIN_REVIEW_BASE_URL to a valid HTTPS endpoint or a loopback HTTP endpoint."
-        self._url = base.rstrip("/") + "/chat/completions"
+            self._configure(
+                os.getenv("MARGIN_REVIEW_MODEL", ""),
+                os.getenv("MARGIN_REVIEW_BASE_URL", "https://api.openai.com/v1"),
+                os.getenv("MARGIN_REVIEW_API_KEY", ""),
+            )
+        except ValueError as exc:
+            self._error = str(exc)
+
+    def _configure(self, model: str, base_url: str, api_key: str) -> None:
+        base, host, loopback = _endpoint(base_url)
+        if not isinstance(api_key, str) or len(api_key) > 8192 or not re.fullmatch(r"[!-~]*", api_key):
+            raise ValueError("Use a bearer key containing printable ASCII characters without spaces.")
+        self._key = api_key or (self._key if self.base_url == base else "")
+        self.base_url, self.host = base, host
+        if (not isinstance(model, str) or len(model) > 256 or not model.isprintable()
+                or not model.strip()):
+            raise ValueError("Enter a model ID of up to 256 printable characters.")
+        self.model = model.strip()
+        self._url = base + "/chat/completions"
         handlers = [_NoRedirect()]
         if loopback:
             handlers.append(ProxyHandler({}))
         self._http = build_opener(*handlers)
-        if not self._error:
-            if not self.model:
-                self._error = "Set MARGIN_REVIEW_MODEL to your review model ID."
-            elif not self._key and not loopback:
-                self._error = "Set MARGIN_REVIEW_API_KEY for the configured provider."
+        self._error = "" if self._key or loopback else "Set the API key for the configured provider."
+
+    def with_settings(self, model: str, base_url: str, api_key: str = "") -> Reviewer:
+        """Validate settings without contacting the provider or altering active reviews."""
+        updated = copy(self)
+        updated._configure(model, base_url, api_key)
+        return updated
 
     def status(self) -> dict:
         return {"ready": not self._error, "model": self.model, "host": self.host,
+                "base_url": self.base_url, "has_key": bool(self._key),
                 "detail": self._error or "Configured to review a passage."}
 
     def review(self, text: str, bibliography: str, sources: list[dict]) -> dict:

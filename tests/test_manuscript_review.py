@@ -56,6 +56,63 @@ class ManuscriptReviewTests(unittest.TestCase):
         self.assertEqual(state["host"], "example.org")
         self.assertNotIn("private", str(state))
 
+    def test_edit_settings_retains_key_only_for_current_normalized_endpoint(self):
+        current = self.reviewer("https://EXAMPLE.org:443/v1/", MARGIN_REVIEW_API_KEY="key-one")
+        same = current.with_settings("next model", "https://example.org/v1")
+        self.assertEqual(same.status()["base_url"], "https://example.org/v1")
+        self.assertTrue(same.status()["has_key"])
+        self.assertEqual(same._key, "key-one")
+        self.assertEqual(current.status()["model"], "test")
+        for endpoint in ("https://example.org/other", "https://example.org/V1",
+                         "https://other.example/v1", "https://example.org:9443/v1"):
+            with self.subTest(endpoint=endpoint):
+                changed = same.with_settings("hosted", endpoint)
+                self.assertFalse(changed.status()["ready"])
+                self.assertFalse(changed.status()["has_key"])
+                self.assertEqual(changed._key, "")
+                returned = changed.with_settings("previous", "https://example.org/v1")
+                self.assertFalse(returned.status()["has_key"])
+        new = same.with_settings("hosted", "https://other.example/v1", "key-two")
+        self.assertEqual(new._key, "key-two")
+        self.assertTrue(new.status()["ready"])
+        self.assertNotIn("key-two", str(new.status()))
+        self.assertNotIn("key-one", str(same.status()))
+        local = new.with_settings("local", "http://[0:0:0:0:0:0:0:1]:80/v1/")
+        self.assertEqual(local.status()["base_url"], "http://[::1]/v1")
+        self.assertFalse(local.status()["has_key"])
+        self.assertTrue(local.status()["ready"])
+
+    def test_invalid_settings_are_recoverable_and_leave_active_reviewer_intact(self):
+        reviewer = self.reviewer("https://user:sensitive@example.org/v1",
+                                 MARGIN_REVIEW_API_KEY="key-one")
+        self.assertEqual(reviewer.status()["base_url"], "")
+        self.assertFalse(reviewer.status()["has_key"])
+        current = reviewer.with_settings("model", "https://example.org/v1", "key-two")
+        with patch("urllib.request.OpenerDirector.open") as network:
+            for model, base, key in [
+                ("", "https://example.org", ""), ("x" * 257, "https://example.org", ""),
+                ("ID\n", "https://example.org", ""), ([], "https://example.org", ""),
+                ("fine", "https://example.org:65536", ""), ("fine", "https://x/v1?sensitive", ""),
+                ("fine", "https://x/v1#sensitive", ""), ("fine", "http://[::1]foreign/v1", ""),
+                ("fine", "https://example.org/v1", "sensitive\n"), ("fine", "", "sensitive"),
+                ("fine", "https://example.org", "not a bearer key"), ("fine", "https://x", None),
+            ]:
+                with self.subTest(model=model, base=base):
+                    with self.assertRaises(ValueError) as caught:
+                        current.with_settings(model, base, key)
+                    self.assertNotIn("sensitive", str(caught.exception))
+            self.assertTrue(current.with_settings("test", "https://example.org/v1").status()["ready"])
+            network.assert_not_called()
+        self.assertEqual(current.status()["model"], "model")
+        self.assertTrue(current.status()["has_key"])
+
+    def test_adding_missing_model_can_reuse_key_supplied_at_startup(self):
+        initial = self.reviewer("https://example.org/v1", MARGIN_REVIEW_API_KEY="initial-key",
+                                MARGIN_REVIEW_MODEL="")
+        self.assertFalse(initial.status()["ready"])
+        self.assertTrue(initial.status()["has_key"])
+        self.assertTrue(initial.with_settings("review", initial.status()["base_url"]).status()["ready"])
+
     def test_accepts_only_unique_passage_evidence_and_retrieved_citations(self):
         literature = dict(NOTE, kind="literature", assessment="candidate_reference", source_id="r1")
         fabricated = dict(literature, source_id=["invented"])

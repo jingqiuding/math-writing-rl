@@ -8,6 +8,13 @@ const runButton = byId("run-review");
 const exampleButton = byId("worked-example");
 const notes = byId("review-notes");
 const feedback = byId("review-feedback");
+const settingsForm = byId("settings-form");
+const modelId = byId("model-id");
+const providerUrl = byId("provider-url");
+const providerKey = byId("provider-key");
+const changeModel = byId("change-model");
+const settingsFeedback = byId("settings-feedback");
+const defaultUrl = "https://api.openai.com/v1";
 const limits = new Map([[passage, 24000], [bibliography, 8000], [query, 240]]);
 const categories = new Map([
   ["reasoning", "Reasoning"],
@@ -18,6 +25,11 @@ let reviewerReady = false;
 let busy = false;
 let inputVersion = 0;
 let notesVisible = false;
+let saved = {model: "", base_url: "", host: "", has_key: false};
+let settingsDirty = false;
+let saving = false;
+let checking = false;
+let openLinkedSettings = location.hash === "#model-settings";
 
 function item(tag, className, text) {
   const node = document.createElement(tag);
@@ -43,9 +55,12 @@ function updateControls() {
   byId("query-detail").classList.toggle("over", longQuery);
   byId("query-detail").textContent = longQuery ? "Use up to 240 characters for the literature search."
     : "Crossref receives these keywords when you run a review. Leave blank to skip the search.";
-  runButton.disabled = busy || !reviewerReady || !withinLimits || !passage.value.trim();
+  runButton.disabled = busy || saving || checking || settingsDirty || !reviewerReady || !withinLimits || !passage.value.trim();
   exampleButton.disabled = busy;
   exampleButton.hidden = Boolean(passage.value || bibliography.value || query.value);
+  byId("save-model").disabled = busy || saving || checking;
+  changeModel.disabled = busy || saving || checking;
+  byId("retry-status").disabled = saving || checking;
 }
 
 async function getJson(url, options) {
@@ -56,27 +71,101 @@ async function getJson(url, options) {
   } catch {
     throw new Error("Margin could not read the server response. Try again.");
   }
-  if (!response.ok) throw new Error(data.error || "The request failed. Try again.");
+  if (!response.ok) {
+    const error = new Error(data.error || "The request failed. Try again.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
+function showSettings(open) {
+  settingsForm.hidden = !open;
+  changeModel.hidden = !reviewerReady;
+  changeModel.setAttribute("aria-expanded", String(open));
+  changeModel.textContent = open ? "Cancel changes" : "Change model";
+}
+
+function endpoint(value) {
+  try { return new URL(value.trim() || defaultUrl).href.replace(/\/+$/, ""); }
+  catch { return ""; }
+}
+
+function keyHint() {
+  const selectedURL = endpoint(providerUrl.value);
+  if (saved.has_key && selectedURL && selectedURL === endpoint(saved.base_url)) {
+    byId("key-hint").textContent = "A key is set. Leave blank to keep it for this endpoint.";
+    return;
+  }
+  const host = selectedURL ? new URL(selectedURL).hostname : "";
+  byId("key-hint").textContent = host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host)
+    ? "Optional for a provider running on this computer."
+    : "Enter a key for this endpoint.";
+}
+
+function restoreSettings() {
+  modelId.value = saved.model;
+  providerUrl.value = saved.base_url;
+  providerKey.value = "";
+  settingsDirty = false;
+  keyHint();
+}
+
+function useStatus(status) {
+  saved = {model: status.model || "", base_url: status.base_url || "", host: status.host || "", has_key: Boolean(status.has_key)};
+  reviewerReady = Boolean(status.ready);
+  if (!settingsDirty) restoreSettings();
+  keyHint();
+  showSettings(!reviewerReady || settingsDirty || openLinkedSettings);
+  openLinkedSettings = false;
+  byId("settings-current").textContent = reviewerReady
+    ? saved.model + " · " + (saved.base_url || saved.host) : status.detail || "Choose the model that will read your excerpt.";
+  byId("reviewer-detail").textContent = reviewerReady
+    ? "Run review sends your excerpt and bibliography to " + saved.model + " at " + saved.host + "."
+    : "Save your review model above to review your own excerpt.";
+  byId("retry-status").hidden = reviewerReady;
+}
+
 async function checkReviewer() {
-  const detail = byId("reviewer-detail");
-  const retry = byId("retry-status");
-  retry.disabled = true;
+  if (saving || checking) return;
+  checking = true;
+  updateControls();
   try {
-    const status = await getJson("/api/review/status");
-    reviewerReady = Boolean(status.ready);
-    detail.textContent = reviewerReady
-      ? "Run review sends your excerpt and bibliography to " + status.model + " at " + status.host + "."
-      : status.detail || "Configure a review model to review your own excerpt.";
+    useStatus(await getJson("/api/review/status"));
   } catch (error) {
     reviewerReady = false;
-    detail.textContent = error.message;
+    byId("reviewer-detail").textContent = error.message;
+    byId("retry-status").hidden = false;
+    showSettings(true);
   } finally {
-    retry.hidden = reviewerReady;
-    retry.disabled = false;
+    checking = false;
     updateControls();
+  }
+}
+
+async function saveSettings(event) {
+  event.preventDefault();
+  if (saving || checking || busy) return;
+  saving = true;
+  updateControls();
+  for (const field of [modelId, providerUrl, providerKey]) field.readOnly = true;
+  settingsFeedback.textContent = "Saving model settings…";
+  try {
+    const status = await getJson("/api/review/settings", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({model: modelId.value.trim(), base_url: providerUrl.value.trim() || defaultUrl, api_key: providerKey.value})
+    });
+    providerKey.value = "";
+    settingsDirty = false;
+    useStatus(status);
+    settingsFeedback.textContent = reviewerReady ? "Model settings saved." : status.detail || "Finish configuring the model.";
+  } catch (error) {
+    settingsFeedback.textContent = error.message;
+  } finally {
+    saving = false;
+    for (const field of [modelId, providerUrl, providerKey]) field.readOnly = false;
+    updateControls();
+    if (settingsForm.hidden) changeModel.focus();
   }
 }
 
@@ -198,7 +287,8 @@ async function requestReview(worked) {
   try {
     const data = worked ? await getJson("/api/review/example") : await getJson("/api/review", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: passage.value, bibliography: bibliography.value, query: query.value })
+      body: JSON.stringify({ text: passage.value, bibliography: bibliography.value, query: query.value,
+        target: {model: saved.model, base_url: saved.base_url} })
     });
     if (version !== inputVersion) return;
     if (worked) {
@@ -212,6 +302,7 @@ async function requestReview(worked) {
       notesVisible = true;
       notes.replaceChildren(emptyState("Couldn’t complete the review", error.message));
       feedback.textContent = error.message;
+      if (error.status === 409) byId("retry-status").hidden = false;
     }
   } finally {
     busy = false;
@@ -226,5 +317,26 @@ byId("review-form").addEventListener("submit", event => {
 });
 exampleButton.addEventListener("click", () => requestReview(true));
 byId("retry-status").addEventListener("click", checkReviewer);
+settingsForm.addEventListener("submit", saveSettings);
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#model-settings") showSettings(true);
+});
+changeModel.addEventListener("click", () => {
+  const open = settingsForm.hidden;
+  restoreSettings();
+  settingsFeedback.textContent = "";
+  showSettings(open);
+  if (open) modelId.focus();
+  updateControls();
+});
+for (const field of [modelId, providerUrl, providerKey]) {
+  field.addEventListener("input", () => {
+    settingsDirty = true;
+    settingsFeedback.textContent = "";
+    if (field === providerUrl) providerKey.value = "";
+    keyHint();
+    updateControls();
+  });
+}
 updateControls();
 checkReviewer();

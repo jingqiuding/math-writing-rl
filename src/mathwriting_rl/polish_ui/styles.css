@@ -113,6 +113,19 @@ h2 { font: 400 26px/1.1 var(--serif); letter-spacing: -.045em; }
 .review-page { padding-bottom: 1.5rem; }
 .review-workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .review-page .intro { padding-bottom: clamp(1.8rem, 3.4vw, 3rem); }
+.reviewer-settings { margin-bottom: clamp(14px, 2vw, 28px); padding: 16px clamp(16px, 2.1vw, 30px); }
+.reviewer-settings > header, .settings-actions { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.reviewer-settings > header > div { min-width: 0; }
+.reviewer-settings h2 { font-size: 23px; }
+.reviewer-settings #settings-current { margin-top: 3px; overflow-wrap: anywhere; }
+#settings-form { border-top: 1px solid var(--rule); margin-top: 14px; padding-top: 14px; }
+.settings-grid { display: grid; gap: 15px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings-grid label { display: block; font: 600 14px/1.5 var(--sans); }
+.settings-grid label span { color: var(--muted); font-weight: 400; }
+.settings-grid input { display: block; width: 100%; margin: 5px 0 4px; padding: 8px 10px; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; font: 14px/1.5 var(--sans); }
+.settings-actions { margin-top: 13px; }
+.settings-feedback { font: 13px/1.5 var(--sans); color: var(--green); }
+.settings-feedback:not(:empty) { margin-top: 9px; }
 .review-page #passage { display: block; width: 100%; min-height: 195px; height: clamp(220px, 28vh, 350px); resize: vertical; background: var(--paper); color: var(--ink); border: 0; padding: 20px clamp(16px, 2.1vw, 30px); font: 18px/1.7 var(--serif); }
 .review-page #passage:focus-visible { outline-offset: -3px; }
 .review-counter, .field-hint, .review-service, .notes-context, .source-label { font: 12px/1.55 var(--sans); color: var(--muted); }
@@ -147,6 +160,7 @@ h2 { font: 400 26px/1.1 var(--serif); letter-spacing: -.045em; }
 .note-source a { color: var(--green); text-underline-offset: 3px; font: 16px/1.45 var(--serif); }
 .note-source p { margin-top: 3px; }
 @media (max-width: 720px) {
+  .settings-grid { grid-template-columns: 1fr; gap: 11px; }
   .review-workbench { grid-template-columns: 1fr; }
   .review-page .notes-body { min-height: 180px; }
   .mode-nav { gap: 13px; margin-left: 0; }
