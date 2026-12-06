@@ -15,9 +15,9 @@ selected when no generated edit clears the configured margin.
 This is a research pipeline, not an automatic source of gold labels. A later
 OpenReview manuscript is not necessarily better written and may contain new results,
 corrected mathematics, or changed assumptions. PDF alignment and reviewer-keyword
-signals only create annotation candidates. Human mathematical-fidelity review and
-blinded writing-preference annotation are required before an example enters a
-training dataset.
+signals only create annotation candidates. The OpenReview pipeline requires human
+mathematical-fidelity review and blinded writing-preference annotation. The
+EarlySciRev experiment below uses a separate source of supervised revision pairs.
 
 ## Try Margin, the local writing editor
 
@@ -50,6 +50,19 @@ Open [Margin](http://127.0.0.1:8765/), choose **Try an example**, then
 **Suggest edits**. The first request loads the model. Use `--port` to change the
 local port or press Ctrl+C in the terminal to stop it. After package installation,
 `math-writing-polish` starts the same app.
+
+## Qwen3.6-27B mathematical editing experiment
+
+We trained a rank-16 QLoRA adapter on 1,954 theoretical computer science revision
+pairs on one H100. After one epoch, validation loss on 230 reference revisions fell
+from **1.183 to 0.813**. On 35 held-out papers, automated fidelity checks flagged
+**14 base-model generations and 0 tuned generations**. The tuned editor copied
+16 drafts exactly, changed only whitespace in 9 and edited the wording or symbols
+in 10. Reader preference remains unmeasured.
+
+[Experiment and reproduction guide](docs/qwen36-tcs.md) ·
+[Loss curve](docs/qwen36-tcs-loss.png) ·
+[Machine-readable results](examples/results/qwen36-tcs.json)
 
 ## What is implemented
 
@@ -553,8 +566,8 @@ make validate-configs
 The GitHub Actions workflow deliberately installs no Python dependencies and enables
 Hugging Face offline environment variables. Training smoke tests are not part of CI
 because they require large model downloads and accelerator-specific PyTorch builds.
-At this handoff, <code>make ci</code> runs 44 offline tests, validates every supported
-model/stage pair, and verifies that restricted DeepSeek generation pairs fail closed.
+The <code>make ci</code> target runs the offline tests, validates the supported
+model/stage pairs, and verifies that restricted DeepSeek generation pairs fail closed.
 
 ## Repository layout
 
@@ -565,7 +578,7 @@ configs/train/              SFT, DPO, reward, GRPO, and GRPO smoke presets
 docs/annotation.md          human-review protocol and schemas
 docs/reward.md              hard-gated reward semantics
 docs/training.md            stage and operational training guide
-examples/                   entirely synthetic annotation and inference fixtures
+examples/                   synthetic annotation and inference fixtures, aggregate results
 src/mathwriting_rl/         data, annotation, fidelity, training, and inference code
 tests/                      offline unit tests
 .github/workflows/          offline core CI

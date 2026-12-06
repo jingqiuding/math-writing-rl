@@ -66,6 +66,29 @@ def editor_prompt(masked_source: str, mapping_text: str) -> str:
     )
 
 
+def editor_example(
+    example_id: str, paper_id: str, before: str, after: str, provenance: Mapping[str, Any]
+) -> tuple[dict[str, Any], str]:
+    """Encode a revision using the same fidelity checks and prompt used at inference."""
+    protected = protect_latex(before)
+    target = mask_target_from_source(protected, after)
+    fidelity = validate_masked_edit(protected.masked, target, protected.placeholders)
+    if not fidelity.passed:
+        raise ValueError("deterministic fidelity gate failed: " + ",".join(fidelity.reasons))
+    prompt = editor_prompt(protected.masked, protected.mapping_text())
+    return {
+        "id": example_id,
+        "group_id": paper_id,
+        "prompt": [{"role": "user", "content": prompt}],
+        "source_masked": protected.masked,
+        "source_text": before,
+        "expected_placeholders": list(protected.placeholders),
+        "locked_spans": [span.to_dict() for span in protected.spans],
+        "review_required": False,
+        "provenance": provenance,
+    }, target
+
+
 def build_training_datasets(
     annotations_path: Path,
     output_dir: Path,
@@ -141,35 +164,14 @@ def build_training_datasets(
             if not isinstance(provenance, Mapping):
                 raise ValueError("provenance must be an object")
 
-            protected = protect_latex(before)
-            after_masked = mask_target_from_source(protected, after)
-            before_masked = protected.masked
-            fidelity = validate_masked_edit(
-                before_masked, after_masked, protected.placeholders
-            )
-            if not fidelity.passed:
-                raise ValueError(
-                    "deterministic fidelity gate failed: " + ",".join(fidelity.reasons)
-                )
+            base, after_masked = editor_example(example_id, paper_id, before, after, provenance)
+            before_masked = base["source_masked"]
             chosen = after_masked if preference == "after" else before_masked
             rejected_text = before_masked if preference == "after" else after_masked
-            prompt_text = editor_prompt(protected.masked, protected.mapping_text())
-            prompt = [{"role": "user", "content": prompt_text}]
             chosen_messages = [{"role": "assistant", "content": chosen}]
             rejected_messages = [{"role": "assistant", "content": rejected_text}]
             split = assign_split(paper_id, splits)
             groups_by_split[split].add(paper_id)
-            base = {
-                "id": example_id,
-                "group_id": paper_id,
-                "prompt": prompt,
-                "source_masked": before_masked,
-                "source_text": before,
-                "expected_placeholders": list(protected.placeholders),
-                "locked_spans": [span.to_dict() for span in protected.spans],
-                "review_required": False,
-                "provenance": provenance,
-            }
             preference_row = {
                 **base,
                 "chosen": chosen_messages,
@@ -199,6 +201,18 @@ def build_training_datasets(
     if overlap:
         raise AssertionError(f"paper leakage across splits: {sorted(overlap)}")
 
+    return write_training_shards(output_dir, buckets, rejected, splits, {
+        "source": str(annotations_path.resolve()), "source_sha256": source_sha256,
+    })
+
+
+def write_training_shards(
+    output_dir: Path,
+    buckets: dict[str, dict[str, list[dict[str, Any]]]],
+    rejected: list[dict[str, Any]],
+    splits: SplitConfig,
+    source_metadata: Mapping[str, Any],
+) -> dict[str, Any]:
     counts: dict[str, dict[str, int]] = {}
     shards: dict[str, dict[str, dict[str, Any]]] = {}
     for dataset, split_rows in buckets.items():
@@ -216,8 +230,7 @@ def build_training_datasets(
     atomic_write_jsonl(rejected_path, rejected)
     manifest = {
         "schema_version": 1,
-        "source": str(annotations_path.resolve()),
-        "source_sha256": source_sha256,
+        **source_metadata,
         "split": {
             "train": splits.train,
             "validation": splits.validation,

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "olmo2-7b-instruct",
+  "model_id": "allenai/OLMo-2-1124-7B-Instruct",
+  "revision": "470b1fba1ae01581f270116362ee4aa1b97f4c84",
+  "family": "olmo2",
+  "license": "Apache-2.0",
+  "dtype": "bfloat16",
+  "attn_implementation": "sdpa",
+  "eos_token": "<|endoftext|>",
+  "pad_token": "<|pad|>"
+}

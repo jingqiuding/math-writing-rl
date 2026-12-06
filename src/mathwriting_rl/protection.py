@@ -120,11 +120,11 @@ def _escaped(text: str, index: int) -> bool:
 
 def _in_comment(text: str, index: int) -> bool:
     line_start = text.rfind("\n", 0, index) + 1
-    cursor = line_start
-    while cursor < index:
-        if text[cursor] == "%" and not _escaped(text, cursor):
+    cursor = text.find("%", line_start, index)
+    while cursor >= 0:
+        if not _escaped(text, cursor):
             return True
-        cursor += 1
+        cursor = text.find("%", cursor + 1, index)
     return False
 
 

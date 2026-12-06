@@ -22,7 +22,7 @@ from .io import (
     read_jsonl,
     sha256_file,
 )
-from .model_loading import continue_trainable_adapter
+from .model_loading import continue_trainable_adapter, load_causal_editor
 from .rewards import ConstrainedWritingReward, RewardConfig
 from .style_model import HuggingFaceStyleScorer, style_scorer_from_config
 
@@ -157,6 +157,7 @@ def _normalize_empty_evaluation(
         raise ValueError("load_best_model_at_end requires a non-empty validation shard")
     trainer_kwargs["eval_strategy"] = "no"
     trainer_kwargs["do_eval"] = False
+    trainer_kwargs["eval_on_start"] = False
     trainer_kwargs.pop("eval_steps", None)
 
 
@@ -321,15 +322,23 @@ def run_training(model_path: Path, train_path: Path) -> dict[str, Any]:
     trainer_kwargs.setdefault("model_init_kwargs", model_init_kwargs)
     quantization = _quantization(imports, train, model)
     continued_model = continue_trainable_adapter(imports, model, train, quantization)
-    if continued_model is not None:
+    train_model = continued_model
+    if train_model is None and train.stage == "sft" and model.family == "qwen3_5":
+        # TRL infers the vision-language architecture from the Hub model ID.
+        # Load the text decoder explicitly for the manuscript SFT dataset.
+        kwargs = dict(trainer_kwargs["model_init_kwargs"])
+        if quantization is not None:
+            kwargs["quantization_config"] = quantization
+        train_model = load_causal_editor(model, **kwargs)
+    if train_model is not None:
         trainer_kwargs.pop("model_init_kwargs", None)
     lora = None if continued_model is not None else _lora(imports, train)
     common = {
-        "model": continued_model if continued_model is not None else model.model_id,
+        "model": train_model if train_model is not None else model.model_id,
         "train_dataset": train_dataset,
         "eval_dataset": eval_dataset,
         "processing_class": tokenizer,
-        "quantization_config": None if continued_model is not None else quantization,
+        "quantization_config": None if train_model is not None else quantization,
         "peft_config": lora,
     }
 
@@ -368,6 +377,7 @@ def run_training(model_path: Path, train_path: Path) -> dict[str, Any]:
 
     result = trainer.train(resume_from_checkpoint=train.resume_from_checkpoint)
     trainer.save_model(str(output / "adapter"))
+    trainer.save_state()
     metrics = dict(result.metrics)
     metrics.update({"train_examples": train_count, "eval_examples": eval_count})
     distributed.wait_for_everyone()
