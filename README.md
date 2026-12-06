@@ -23,7 +23,7 @@ EarlySciRev experiment below uses a separate source of supervised revision pairs
 
 Paste a mathematical passage of up to 4,000 characters into Margin to review the
 editor's proposed wording. Accept, dismiss or undo individual edits, then copy the
-reviewed passage. The browser and model run locally. Checks cover formulas,
+reviewed passage. The browser and polishing model run locally. Checks cover formulas,
 citations and selected changes of claim. Readers make the final decision about
 mathematical meaning.
 
@@ -50,6 +50,39 @@ Open [Margin](http://127.0.0.1:8765/), choose **Try an example**, then
 **Suggest edits**. The first request loads the model. Use `--port` to change the
 local port or press Ctrl+C in the terminal to stop it. After package installation,
 `math-writing-polish` starts the same app.
+
+### Review an argument
+
+Open **Review** in Margin and choose **Try a worked example**. The example
+examines a greedy matching argument on four vertices. Each note quotes the
+passage, explains one issue and gives the author a concrete check or a shorter
+proof. **Locate in excerpt** selects the corresponding text. The worked example
+runs offline and includes a source for the matching theorem.
+
+For a new review, configure a chat-completions endpoint that supports JSON
+object responses. The editor can call a local reasoning model or a hosted
+provider. This example assumes the model is already running on a local server.
+
+```bash
+export MARGIN_REVIEW_BASE_URL=http://127.0.0.1:8000/v1
+export MARGIN_REVIEW_MODEL=your-served-model-id
+PYTHONPATH=src python3 -m mathwriting_rl.polish_app
+```
+
+For a hosted endpoint, set its HTTPS base URL, model ID and
+`MARGIN_REVIEW_API_KEY` in the server environment before starting Margin.
+Open the [review page](http://127.0.0.1:8765/review), paste a passage and its
+assumptions, and optionally add the bibliography and literature search terms.
+**Run review** sends the excerpt and supplied references to the displayed model.
+Only the search terms go to Crossref. A blank search skips literature lookup.
+
+The reviewer can flag a proposed counterexample, a step requiring an additional
+assumption, a possible citation or a simpler argument. Each returned note must
+match a unique quotation from the passage. Literature suggestions draw from up
+to five DOI-linked records. The author can follow the link to check the theorem,
+its hypotheses and whether the manuscript already cites it. This is a separate
+review pass from the Qwen editing experiment below. Its accuracy and usefulness
+on real papers still need reader evaluation.
 
 ## Qwen3.6-27B mathematical editing experiment
 

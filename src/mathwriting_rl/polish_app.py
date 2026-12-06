@@ -11,26 +11,34 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import urlsplit
 
+from .manuscript_review import Reviewer
 from .polish_model import LocalEditor
 from .polish_suggestions import suggest_from_candidates
+from .review_evidence import search_literature, worked_example
 
 
 MAX_CHARACTERS = 4000
+REVIEW_LIMITS = {"text": 24000, "bibliography": 8000, "query": 240}
 # JSON may encode one supplementary character as two six-byte escape sequences.
 MAX_BODY_BYTES = 12 * MAX_CHARACTERS + 2048
+MAX_REVIEW_BODY_BYTES = 12 * sum(REVIEW_LIMITS.values()) + 2048
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/review": ("review.html", "text/html"),
+    "/review.js": ("review.js", "text/javascript"),
     "/styles.css": ("styles.css", "text/css"),
 }
 
 
 class PolishServer(ThreadingHTTPServer):
-    def __init__(self, port: int, editor: LocalEditor):
+    def __init__(self, port: int, editor: LocalEditor, reviewer: Reviewer | None = None):
         super().__init__(("127.0.0.1", port), PolishHandler)
         self.editor = editor
         self.generation_lock = threading.Lock()
+        self.reviewer = reviewer if reviewer is not None else Reviewer()
+        self.review_lock = threading.Lock()
 
 
 class PolishHandler(BaseHTTPRequestHandler):
@@ -76,6 +84,12 @@ class PolishHandler(BaseHTTPRequestHandler):
         if path == "/api/status":
             self._json(HTTPStatus.OK, self.server.editor.status())
             return
+        if path == "/api/review/status":
+            self._json(HTTPStatus.OK, self.server.reviewer.status())
+            return
+        if path == "/api/review/example":
+            self._json(HTTPStatus.OK, worked_example())
+            return
         if path not in ASSETS:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
             return
@@ -86,7 +100,8 @@ class PolishHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._is_local_request():
             return
-        if urlsplit(self.path).path != "/api/suggest":
+        path = urlsplit(self.path).path
+        if path not in ("/api/suggest", "/api/review"):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown request."})
             return
         if self.headers.get_content_type() != "application/json":
@@ -99,7 +114,7 @@ class PolishHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Missing or invalid request length."})
             return
-        if size > MAX_BODY_BYTES:
+        if size > (MAX_REVIEW_BODY_BYTES if path == "/api/review" else MAX_BODY_BYTES):
             self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Send a shorter passage."})
             return
         try:
@@ -109,7 +124,10 @@ class PolishHandler(BaseHTTPRequestHandler):
                 raise ValueError
             text.encode("utf-8")  # Reject isolated surrogate code points in escaped JSON.
         except (ValueError, RecursionError):
-            self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a passage to polish."})
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a passage."})
+            return
+        if path == "/api/review":
+            self._review(data)
             return
         if len(text) > MAX_CHARACTERS:
             self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
@@ -131,6 +149,51 @@ class PolishHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
         finally:
             self.server.generation_lock.release()
+
+    def _review(self, data: dict) -> None:
+        for field, limit in REVIEW_LIMITS.items():
+            value = data.get(field, "")
+            try:
+                if not isinstance(value, str):
+                    raise ValueError
+                value.encode("utf-8")
+            except ValueError:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": f"Use plain text for {field}."})
+                return
+            if len(value) > limit:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
+                    "error": f"Use up to {limit:,} characters for {field}."
+                })
+                return
+        status = self.server.reviewer.status()
+        if not status["ready"]:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": status["detail"]})
+            return
+        if not self.server.review_lock.acquire(blocking=False):
+            self._json(HTTPStatus.CONFLICT, {"error": "A manuscript review is already running."})
+            return
+        try:
+            query = data.get("query", "").strip()
+            sources = []
+            warning = None
+            if query:
+                try:
+                    sources = search_literature(query)
+                    if not sources:
+                        warning = "No Crossref records matched these search terms. Try a title or author."
+                except RuntimeError:
+                    warning = "Crossref was unavailable. The review covers reasoning and simplifications."
+            report = self.server.reviewer.review(data["text"], data.get("bibliography", ""), sources)
+            self._json(HTTPStatus.OK, {
+                **report, "model": status["model"], "query": query, "source_count": len(sources),
+                "literature_warning": warning,
+            })
+        except ValueError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except RuntimeError as exc:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+        finally:
+            self.server.review_lock.release()
 
 
 def main(argv: list[str] | None = None) -> None:

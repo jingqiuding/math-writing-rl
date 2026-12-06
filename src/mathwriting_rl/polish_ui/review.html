@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f6f0">
+  <title>Margin · Manuscript review</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/review.js" defer></script>
+</head>
+<body class="review-page">
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span>Margin</div>
+      <nav class="mode-nav" aria-label="Writing tools">
+        <a href="/">Polish</a>
+        <a href="/review" aria-current="page">Review</a>
+      </nav>
+    </div>
+  </header>
+  <main class="frame">
+    <header class="intro">
+      <h1>Review an <em>argument.</em></h1>
+      <p>Check a proof step, find related work, or explore a shorter argument.</p>
+    </header>
+    <div class="workbench review-workbench">
+      <form class="panel" id="review-form">
+        <header class="panel-head">
+          <h2><label for="passage">Manuscript excerpt</label></h2>
+          <button id="worked-example" type="button" class="text-button">Try a worked example <span aria-hidden="true">↗</span></button>
+        </header>
+        <textarea id="passage" spellcheck="false" aria-describedby="passage-count"
+          placeholder="Paste the claim and its proof, including any assumptions it uses…"></textarea>
+        <div id="passage-count" class="review-counter">0 / 24,000 characters</div>
+        <div class="review-context">
+          <details id="references">
+            <summary>Bibliography <span>(optional)</span></summary>
+            <label class="visually-hidden" for="bibliography">Entries already cited</label>
+            <textarea id="bibliography" rows="3" aria-describedby="bib-count"
+              placeholder="Paste the relevant entries you already cite…"></textarea>
+            <div id="bib-count" class="review-counter">0 / 8,000 characters</div>
+          </details>
+          <label for="literature-query">Literature search <span>(optional)</span></label>
+          <input id="literature-query" type="text" aria-describedby="query-detail" placeholder="e.g. maximal matching approximation guarantee">
+          <p id="query-detail" class="field-hint">Crossref receives these keywords when you run a review. Leave blank to skip the search.</p>
+        </div>
+        <div class="review-submit">
+          <div class="review-service">
+            <p id="reviewer-detail" aria-live="polite">Checking the review model…</p>
+            <button class="text-button" id="retry-status" type="button" hidden>Refresh model status</button>
+          </div>
+          <button id="run-review" class="primary-button" type="submit" disabled>Run review <span aria-hidden="true">→</span></button>
+        </div>
+      </form>
+      <section class="panel notes-panel" aria-labelledby="notes-title">
+        <header class="panel-head">
+          <h2 id="notes-title" tabindex="-1">Review notes</h2>
+          <span id="notes-count" class="count-pill" aria-label="0 notes">0</span>
+        </header>
+        <div id="review-notes" class="notes-body">
+          <div class="empty-state"><div class="paper-icon" aria-hidden="true"></div><h3>No review yet</h3>
+            <p>Run a review or open the worked example to see comments beside the passage.</p></div>
+        </div>
+      </section>
+    </div>
+    <p id="review-feedback" role="status" class="feedback" aria-live="polite"></p>
+    <noscript>Enable JavaScript to use manuscript review.</noscript>
+  </main>
+</body>
+</html>

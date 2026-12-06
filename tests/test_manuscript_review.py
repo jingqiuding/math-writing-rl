@@ -1,0 +1,121 @@
+import io
+import json
+import os
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from mathwriting_rl.manuscript_review import Reviewer
+
+
+PASSAGE = "Every maximal matching is maximum. Consider a four-vertex path."
+SOURCE = {
+    "id": "r1", "title": "A Study of Matchings", "authors": "A. Example",
+    "year": 2020, "doi": "10.1234/example", "url": "https://doi.org/10.1234/example",
+}
+NOTE = {
+    "kind": "reasoning", "assessment": "counterexample", "title": "Check the middle edge",
+    "quote": "Every maximal matching is maximum.",
+    "explanation": "On a four-vertex path the middle edge is maximal and the two outer edges form a larger matching.",
+    "next_step": "Compare the two matchings on the path.", "source_id": None,
+}
+
+
+def completion(findings):
+    return json.dumps({"choices": [{"message": {
+        "content": json.dumps({"findings": findings})
+    }, "finish_reason": "stop"}]}).encode()
+
+
+class ManuscriptReviewTests(unittest.TestCase):
+    def reviewer(self, base="http://localhost:8000/v1", **variables):
+        with patch.dict(os.environ, {"MARGIN_REVIEW_BASE_URL": base,
+                                     "MARGIN_REVIEW_MODEL": "test", **variables}, clear=True):
+            return Reviewer()
+
+    def result(self, notes, text=PASSAGE, bibliography=""):
+        reviewer = self.reviewer()
+        with patch.object(reviewer._http, "open", return_value=io.BytesIO(completion(notes))):
+            return reviewer.review(text, bibliography, [SOURCE])["findings"]
+
+    def test_configuration_checks_destination_without_network_access(self):
+        self.assertTrue(self.reviewer("http://[::1]:8080/v1").status()["ready"])
+        self.assertFalse(self.reviewer(MARGIN_REVIEW_MODEL="").status()["ready"])
+        self.assertFalse(self.reviewer("https://example.org/v1").status()["ready"])
+        for base in ("http://example.org", "https://user:secret@example.org", "https://x/v1?secret",
+                     "http://localhost:invalid"):
+            with self.subTest(base=base):
+                state = self.reviewer(base, MARGIN_REVIEW_API_KEY="private").status()
+                self.assertFalse(state["ready"])
+                self.assertNotIn("secret", str(state))
+                self.assertNotIn("private", str(state))
+        state = self.reviewer("https://example.org/v1", MARGIN_REVIEW_API_KEY="private").status()
+        self.assertTrue(state["ready"])
+        self.assertEqual(state["host"], "example.org")
+        self.assertNotIn("private", str(state))
+
+    def test_accepts_only_unique_passage_evidence_and_retrieved_citations(self):
+        literature = dict(NOTE, kind="literature", assessment="candidate_reference", source_id="r1")
+        fabricated = dict(literature, source_id=["invented"])
+        notes = [dict(NOTE, quote="Invented quotation"), fabricated, NOTE, NOTE,
+                 dict(NOTE, kind="simplification", assessment="suggestion", source_id="r1"),
+                 dict(literature, title="See 10.1234/fabricated"), dict(literature)]
+        findings = self.result(notes)
+        self.assertEqual(len(findings), 2)
+        self.assertEqual(findings[0]["quote"], NOTE["quote"])
+        self.assertIsNone(findings[0]["source"])
+        self.assertEqual(findings[1]["source"], SOURCE)
+        for bibliography in ("See 10.1234/EXAMPLE.", "A STUDY of Matchings."):
+            self.assertEqual(len(self.result(notes, bibliography=bibliography)), 1)
+        self.assertEqual(len(self.result(notes, bibliography="See 10.1234/example.part2.")), 2)
+        with self.assertRaisesRegex(RuntimeError, "matched to the passage"):
+            self.result([dict(NOTE, quote="aa")], text="aaa")
+        self.assertEqual(self.result([]), [])
+
+    def test_errors_redact_provider_body_and_reject_incomplete_generations(self):
+        reviewer = self.reviewer()
+        error = HTTPError("http://localhost:8000", 403, PASSAGE, {}, io.BytesIO(PASSAGE.encode()))
+        with patch.object(reviewer._http, "open", side_effect=error):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403") as caught:
+                reviewer.review(PASSAGE, "", [])
+            self.assertNotIn(PASSAGE, str(caught.exception))
+        for response in (b"oops", b"x" * 262145, completion([]).replace(b'"stop"', b'"length"')):
+            with patch.object(reviewer._http, "open", return_value=io.BytesIO(response)):
+                with self.assertRaisesRegex(RuntimeError, "unreadable"):
+                    reviewer.review(PASSAGE, "", [])
+
+    def test_end_to_end_loopback_request_and_structured_findings(self):
+        seen = []
+
+        class Provider(BaseHTTPRequestHandler):
+            def do_POST(self):
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+                seen.append((self.path, self.headers.get("Authorization"), json.loads(data)))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(completion([NOTE]))
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Provider) as server:
+            thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+            thread.start()
+            try:
+                reviewer = self.reviewer(f"http://127.0.0.1:{server.server_port}/v1",
+                                         MARGIN_REVIEW_API_KEY="fake-test-token")
+                result = reviewer.review(PASSAGE, "", [SOURCE])
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual(result["findings"][0]["assessment"], "counterexample")
+        path, auth, body = seen[0]
+        self.assertEqual(path, "/v1/chat/completions")
+        self.assertEqual(auth, "Bearer fake-test-token")
+        self.assertEqual(body["model"], "test")
+        facts = json.loads(body["messages"][1]["content"])
+        self.assertEqual(facts["manuscript"], PASSAGE)
+        self.assertEqual(facts["candidates"][0]["id"], SOURCE["id"])
+        self.assertNotIn(PASSAGE, body["messages"][0]["content"])
