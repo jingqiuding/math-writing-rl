@@ -19,8 +19,8 @@
       <details id="model-info">
         <summary><span id="model-dot" class="dot"></span><span id="model-state">Checking model</span><span class="chevron" aria-hidden="true"></span></summary>
         <div class="model-popover">
-          <strong>Local model</strong>
-          <dl><dt>Checkpoint</dt><dd id="checkpoint">Loading…</dd><dt>Adapter</dt><dd id="adapter">Loading…</dd></dl>
+          <strong>Polishing model</strong>
+          <dl><dt>Model</dt><dd id="checkpoint">Loading…</dd><dt id="model-attribute">Adapter</dt><dd id="adapter">Loading…</dd></dl>
           <p id="model-detail"></p>
           <button id="refresh" class="text-button" type="button">Refresh status</button>
         </div>
@@ -48,6 +48,17 @@
         </div>
         <div id="review-view" class="writing-view" role="tabpanel" aria-labelledby="review-tab" hidden>
           <div id="reviewed" tabindex="0" aria-label="Reviewed passage"></div>
+        </div>
+        <div class="polish-model">
+          <div class="polish-model-controls">
+            <label for="polish-source">Polishing model</label>
+            <select id="polish-source" aria-describedby="polish-destination">
+              <option value="local" selected>Local editor</option>
+              <option value="cloud">Cloud model</option>
+            </select>
+            <a id="cloud-settings" class="settings-link" href="/review#model-settings" target="_blank" rel="noopener noreferrer" hidden>Connection settings <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
+          </div>
+          <p class="field-hint" id="polish-destination" role="status">The local editor processes this passage on your computer.</p>
         </div>
         <div class="panel-footer">
           <div id="limit-text" class="counter"><span id="word-count">0 words</span><span id="length-count">0 / 4,000 characters</span></div>

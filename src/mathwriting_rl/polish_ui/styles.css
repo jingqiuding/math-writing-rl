@@ -125,6 +125,12 @@ h2 { font: 400 26px/1.1 var(--serif); letter-spacing: -.045em; }
 .chatgpt-button:disabled { opacity: .65; }
 .plan-model-controls { margin-top: 10px; }
 .plan-model-controls select { font: 14px/1.4 var(--sans); padding: 7px 8px; max-width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; }
+.polish-model { padding: 11px clamp(16px, 2.1vw, 30px) 12px; border-top: 1px solid var(--rule); }
+.polish-model-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.polish-model-controls label { font: 600 13px/1.5 var(--sans); }
+.polish-model-controls select { background: var(--paper); color: var(--ink); border: 1px solid var(--rule); border-radius: 4px; padding: 6px 8px; font: 13px var(--sans); }
+.polish-model-controls .settings-link { margin-inline-start: auto; }
+#polish-destination { margin-top: 6px; overflow-wrap: anywhere; }
 .settings-link { color: var(--green); font: 600 13px/1.5 var(--sans); text-underline-offset: 3px; }
 #chatgpt-auth-link { display: inline-block; margin: 8px 0; }
 .plan-welcome { color: var(--ink); border: 1px solid var(--rule); border-radius: 8px; padding: 24px; width: min(420px, calc(100% - 32px)); background: var(--paper); }

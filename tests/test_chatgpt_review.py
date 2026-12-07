@@ -88,6 +88,34 @@ class ChatGPTReviewTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "complet"):
                     self.reviewer.review("sol", PASSAGE, "", [])
 
+    def test_polish_stream_uses_selected_plan_and_returns_restored_edit(self):
+        stream = events({"type": "response.output_text.delta", "delta": "We use "},
+                        {"type": "response.output_text.delta", "delta": "<<MATH_0000>>."},
+                        {"type": "response.completed"})
+        with patch.object(self.reviewer._http, "open", side_effect=[catalog(), stream]) as call:
+            self.assertEqual(self.reviewer.polish("sol", "We make use of $x$."), ["We use $x$."])
+        request = call.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.openai.com/v1/responses")
+        self.assertEqual(request.get_header("Authorization"), "Bearer fake-test-oauth-token")
+        body = json.loads(request.data)
+        self.assertEqual(body["model"], "sol")
+        self.assertFalse(body["store"])
+        self.assertIn("We make use of <<MATH_0000>>.", body["input"][0]["content"])
+        self.assertNotIn("We make use of", body["instructions"])
+
+    def test_polish_rejects_incomplete_refused_and_ineligible_requests(self):
+        delta = {"type": "response.output_text.delta", "delta": "We use <<MATH_0000>>."}
+        for last in ({"type": "response.incomplete"}, {"type": "response.refusal.done"}):
+            stream = events(delta, last, {"type": "response.completed"})
+            with self.subTest(last=last), patch.object(self.reviewer._http, "open", side_effect=[catalog(), stream]):
+                with self.assertRaisesRegex(RuntimeError, "complet|declined"):
+                    self.reviewer.polish("sol", "We make use of $x$.")
+        with patch.object(self.reviewer._http, "open", return_value=catalog()) as call:
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                self.reviewer.polish("hidden", PASSAGE)
+            self.assertEqual(call.call_count, 1)
+            self.assertIsNone(call.call_args.args[0].data)
+
     def test_usage_failure_after_deltas_is_sanitized(self):
         for kind in ("response.failed", "error"):
             error = {"code": "subscription_sharing_usage_limit_exceeded", "message": PASSAGE}

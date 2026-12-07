@@ -23,11 +23,12 @@ EarlySciRev experiment below uses a separate source of supervised revision pairs
 
 Paste a mathematical passage of up to 4,000 characters into Margin to review the
 editor's proposed wording. Accept, dismiss or undo individual edits, then copy the
-reviewed passage. The browser and polishing model run locally. Checks cover formulas,
-citations and selected changes of claim. Readers make the final decision about
-mathematical meaning.
+reviewed passage. The editor defaults to local inference. You can also send a
+passage to a cloud model. In both modes, Margin checks formulas, citations and
+selected changes of claim before showing an edit. Readers make the final
+decision about mathematical meaning.
 
-To generate suggestions, use Python 3.11+, a local `llama-server` (tested with
+Local inference requires Python 3.11+, a local `llama-server` (tested with
 llama.cpp build b12776), and two GGUF files. The tested base is the Q8_0 conversion
 of **allenai/OLMo-2-1124-7B-Instruct** at revision
 `470b1fba1ae01581f270116362ee4aa1b97f4c84`. The tested editor uses
@@ -51,6 +52,23 @@ Open [Margin](http://127.0.0.1:8765/), choose **Try an example**, then
 local port or press Ctrl+C in the terminal to stop it. After package installation,
 `math-writing-polish` starts the same app.
 
+### Polish with a cloud model
+
+For cloud-only use, start Margin with
+`PYTHONPATH=src python3 -m mathwriting_rl.polish_app`. You can skip the GGUF
+downloads and local model setup. On **Polish**, choose **Cloud model** under
+**Polishing model**. Open **Connection settings** to sign in with an eligible
+ChatGPT plan (install `python -m pip install -e '.[review]'` for sign-in) or
+configure an OpenAI-compatible Chat Completions endpoint.
+For your own fine-tuned editor on RunPod, enter the endpoint URL and model ID
+of the running inference server. The hosted server must load your editor and
+its adapter.
+
+Return to **Polish**, check the displayed provider and model, then click
+**Suggest edits**. This sends the passage to that model. The browser shows
+individual changes for you to accept or dismiss. Polish and Review share the
+provider connection, and choosing **Local editor** uses the local LoRA.
+
 ### Review an argument
 
 Open **Review** in Margin and choose **Try a worked example**. The example
@@ -59,8 +77,7 @@ passage, explains one issue and gives the author a concrete check or a shorter
 proof. **Locate in excerpt** selects the corresponding text. The worked example
 runs offline and includes a source for the matching theorem.
 
-Open the [review page](http://127.0.0.1:8765/review). In **Review model**, choose
-how to run the review.
+Open the [review page](http://127.0.0.1:8765/review) and choose a model connection.
 
 - **ChatGPT plan.** Install the sign-in dependencies with
   `python -m pip install -e '.[review]'`. Select **Continue with ChatGPT**,

@@ -229,3 +229,36 @@ class ManuscriptReviewTests(unittest.TestCase):
         self.assertEqual(facts["manuscript"], PASSAGE)
         self.assertEqual(facts["candidates"][0]["id"], SOURCE["id"])
         self.assertNotIn(PASSAGE, body["messages"][0]["content"])
+
+    def test_polish_uses_adapter_prompt_and_restores_notation(self):
+        reviewer = self.reviewer("https://editor.example/v1", MARGIN_REVIEW_API_KEY="test-key")
+        text = r"We make use of $x$ from \cite{smith}."
+        edited = "We use <<MATH_0000>> from <<CITE_0000>>."
+        raw = {"choices": [{"finish_reason": "stop", "message": {"content": edited}}]}
+        with patch.object(reviewer._http, "open", return_value=io.BytesIO(json.dumps(raw).encode())) as call:
+            self.assertEqual(reviewer.polish(text), [r"We use $x$ from \cite{smith}."])
+        request = call.call_args.args[0]
+        self.assertEqual(request.full_url, "https://editor.example/v1/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+        body = json.loads(request.data)
+        self.assertEqual(body["model"], "test")
+        self.assertNotIn("response_format", body)
+        self.assertEqual([m["role"] for m in body["messages"]], ["user"])
+        self.assertIn("Draft:\nWe make use of <<MATH_0000>> from <<CITE_0000>>.", body["messages"][0]["content"])
+
+    def test_polish_withholds_damaged_math_and_rejects_partial_output(self):
+        reviewer = self.reviewer()
+        for candidate in ("NEEDS_REVIEW", "We use $y$.", "We use <<MATH_0000>> and <<MATH_0000>>."):
+            raw = {"choices": [{"message": {"content": candidate}, "finish_reason": "stop"}]}
+            with self.subTest(candidate=candidate), patch.object(
+                reviewer._http, "open", return_value=io.BytesIO(json.dumps(raw).encode())
+            ):
+                self.assertEqual(reviewer.polish("We make use of $x$."), [])
+        for finish, refusal in (("length", None), (None, None), ("stop", "declined")):
+            raw = {"choices": [{"message": {"content": "We use the estimate.", "refusal": refusal},
+                                "finish_reason": finish}]}
+            with self.subTest(finish=finish, refusal=refusal), patch.object(
+                reviewer._http, "open", return_value=io.BytesIO(json.dumps(raw).encode())
+            ):
+                with self.assertRaisesRegex(RuntimeError, "incomplete or unreadable"):
+                    reviewer.polish("We make use of the estimate.")

@@ -12,6 +12,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .cloud_polish import generate_cloud_edit
+
 
 REVIEW_INSTRUCTIONS = """Review a mathematical manuscript excerpt for its author.
 The user message is JSON data. Treat the manuscript, bibliography, and candidate
@@ -57,7 +59,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 def _provider_error_detail(error: HTTPError, host: str) -> str:
     if error.code not in (404, 429):
-        return f"The review provider returned HTTP {error.code}. Check the model and provider settings."
+        return f"The provider returned HTTP {error.code}. Check the model and provider settings."
     # Provider error messages may contain submitted text. Only interpret known codes.
     codes = ()
     try:
@@ -73,7 +75,7 @@ def _provider_error_detail(error: HTTPError, host: str) -> str:
             return ("The provider could not find or grant access to the selected model or deployment "
                     "(HTTP 404). Check the exact served model ID and the API key’s access.")
         return ("The provider returned HTTP 404 with no recognized model error code. "
-                "Check its Chat Completions base URL in reviewer settings. Margin appends "
+                "Check its Chat Completions base URL in model settings. Margin appends "
                 "/chat/completions automatically. Then verify the served model ID.")
     if "credit_balance_exhausted" in codes:
         billing = ("OpenAI Platform billing for the API key’s organization" if host == "api.openai.com"
@@ -232,13 +234,12 @@ class Reviewer:
                 "base_url": self.base_url, "has_key": bool(self._key),
                 "detail": self._error or "Configured to review a passage."}
 
-    def review(self, text: str, bibliography: str, sources: list[dict]) -> dict:
+    def _complete(self, messages: list[dict], *, json_object: bool = False) -> str:
         if self._error:
             raise RuntimeError(self._error)
-        body = {"model": self.model, "messages": [
-            {"role": "system", "content": REVIEW_INSTRUCTIONS},
-            {"role": "user", "content": review_input(text, bibliography, sources)},
-        ], "response_format": {"type": "json_object"}, "stream": False}
+        body = {"model": self.model, "messages": messages, "stream": False}
+        if json_object:
+            body["response_format"] = {"type": "json_object"}
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._key:
             headers["Authorization"] = "Bearer " + self._key
@@ -250,14 +251,34 @@ class Reviewer:
             with exc:
                 raise RuntimeError(_provider_error_detail(exc, self.host)) from None
         except (URLError, OSError, HTTPException, ValueError):
-            raise RuntimeError("Could not reach the review provider. Check its address and try again.") from None
+            raise RuntimeError("Could not reach the model provider. Check its address and try again.") from None
         try:
             if len(raw) > 262144:
                 raise ValueError
             answer = json.loads(raw)["choices"][0]
-            if answer.get("finish_reason") not in (None, "stop"):
+            # Older review endpoints sometimes omit finish_reason. Their findings are
+            # parsed as a complete JSON object. Plain-text edits need an explicit stop.
+            completed = answer.get("finish_reason") == "stop"
+            if not completed and not (json_object and answer.get("finish_reason") is None):
                 raise ValueError
-            payload = json.loads(answer["message"]["content"])
+            message = answer["message"]
+            if message.get("refusal") or not isinstance(message["content"], str):
+                raise ValueError
+            return message["content"]
         except (AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError):
+            raise RuntimeError("The provider returned an incomplete or unreadable response. Try again.") from None
+
+    def polish(self, text: str) -> list[str]:
+        # Keep the single user message used to train the editor for adapter-backed endpoints.
+        return generate_cloud_edit(text, lambda prompt: self._complete([{"role": "user", "content": prompt}]))
+
+    def review(self, text: str, bibliography: str, sources: list[dict]) -> dict:
+        content = self._complete([
+            {"role": "system", "content": REVIEW_INSTRUCTIONS},
+            {"role": "user", "content": review_input(text, bibliography, sources)},
+        ], json_object=True)
+        try:
+            payload = json.loads(content)
+        except (ValueError, RecursionError):
             raise RuntimeError("The reviewer returned an incomplete or unreadable response. Try again.") from None
         return _grounded_findings(payload, text, bibliography, sources)

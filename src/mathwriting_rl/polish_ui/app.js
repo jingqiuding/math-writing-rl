@@ -2,6 +2,7 @@
 
 const byId = (id) => document.getElementById(id);
 const draft = byId("draft");
+const modelSource = byId("polish-source");
 const suggestButton = byId("suggest");
 const copyButton = byId("copy");
 const suggestionsBody = byId("suggestions-body");
@@ -9,8 +10,9 @@ const limit = 4000;
 const example = String.raw`Let $G$ be a finite graph and let $M$ be a maximal matching of $G$. We observe that every edge of $G$ has at least one endpoint incident to an edge of $M$. This is due to the fact that an edge with two unmatched endpoints could be added to $M$, which contradicts maximality.`;
 
 let draftVersion = 0;
-let modelReady = false;
-let modelChecked = false;
+let connection = null;
+let checkingModel = false;
+let statusVersion = 0;
 let pendingVersion = null;
 let result = null;
 let requestError = "";
@@ -27,6 +29,16 @@ function words(text) {
   return text.trim() ? text.trim().split(/\s+/u).length : 0;
 }
 
+function connectionKey() {
+  if (!connection?.ready) return "";
+  return modelSource.value === "local" ? "local" : JSON.stringify(connection.target);
+}
+
+function modelLabel() {
+  if (modelSource.value === "local") return connection?.model || "local editor";
+  return connection.mode === "chatgpt" ? connection.model + " · ChatGPT plan" : connection.model + " · " + connection.host;
+}
+
 function updateControls() {
   const size = Array.from(draft.value).length;
   const quantity = words(draft.value);
@@ -35,8 +47,11 @@ function updateControls() {
   byId("limit-text").classList.toggle("over", size > limit);
   draft.setAttribute("aria-invalid", String(size > limit));
   byId("example").hidden = draft.value.length > 0;
-  suggestButton.disabled = !modelReady || pendingVersion !== null || result !== null || size > limit || !draft.value.trim();
-  const label = pendingVersion !== null ? "Reviewing…" : result ? "Reviewed" : "Suggest edits";
+  const reviewed = result !== null && result.connectionKey === connectionKey();
+  suggestButton.disabled = checkingModel || !connectionKey() || pendingVersion !== null || reviewed || size > limit || !draft.value.trim();
+  modelSource.disabled = pendingVersion !== null;
+  byId("refresh").disabled = checkingModel || pendingVersion !== null;
+  const label = pendingVersion !== null ? "Polishing…" : reviewed ? "Reviewed" : "Suggest edits";
   suggestButton.firstChild.textContent = label + " ";
   copyButton.disabled = !draft.value.trim();
 }
@@ -146,20 +161,27 @@ function renderSuggestions() {
   suggestionsBody.setAttribute("aria-busy", String(pendingVersion !== null));
   if (pendingVersion !== null) {
     const stale = draftVersion !== pendingVersion;
+    const detail = modelSource.value === "local" ? "The local editor is polishing your text. This can take a few minutes."
+      : modelLabel() + " is polishing this passage.";
     suggestionsBody.append(emptyState(stale ? "Your draft has changed" : "Reading your passage",
-      stale ? "You can request fresh suggestions when the current review finishes." :
-        "The local model is reviewing your text. This can take a few minutes.", true));
-  } else if (requestError) {
-    suggestionsBody.append(emptyState("Couldn’t finish this review", requestError));
-  } else if (result && !count) {
-    suggestionsBody.append(emptyState("No changes to review", result.message || "The model returned your original wording."));
-  } else if (result) {
-    if (result.message) suggestionsBody.append(element("p", "review-message", result.message));
-    result.edits.forEach((edit, index) => suggestionsBody.append(editCard(edit, index)));
-  } else if (modelChecked && !modelReady) {
-    suggestionsBody.append(emptyState("Model unavailable", byId("model-detail").textContent));
-  } else {
-    suggestionsBody.append(emptyState("No suggestions yet", "Request edits to see proposed wording here."));
+      stale ? "You can request fresh suggestions when the current request finishes." : detail, true));
+    return;
+  }
+  if (requestError) suggestionsBody.append(emptyState("Couldn’t finish polishing", requestError));
+  if (result) {
+    suggestionsBody.append(element("p", "review-message", "Suggestions from " + result.model));
+    if (count) {
+      if (result.message) suggestionsBody.append(element("p", "review-message", result.message));
+      result.edits.forEach((edit, index) => suggestionsBody.append(editCard(edit, index)));
+    } else {
+      suggestionsBody.append(emptyState("No changes to review", result.message || "The model returned your original wording."));
+    }
+  } else if (!requestError) {
+    if (connection && !connection.ready && modelSource.value === "local") {
+      suggestionsBody.append(emptyState("Model unavailable", byId("model-detail").textContent));
+    } else {
+      suggestionsBody.append(emptyState("No suggestions yet", "Request edits to see proposed wording here."));
+    }
   }
 }
 
@@ -175,25 +197,47 @@ function onDraftChange() {
 }
 
 async function checkModel() {
-  byId("refresh").disabled = true;
+  if (pendingVersion !== null) return;
+  const version = ++statusVersion;
+  const cloud = modelSource.value === "cloud";
+  const previous = connectionKey();
+  checkingModel = true;
+  byId("cloud-settings").hidden = !cloud;
+  byId("model-attribute").textContent = cloud ? "Provider" : "Adapter";
+  if (!connection) {
+    byId("model-state").textContent = "Checking model";
+    byId("model-dot").className = "dot";
+    for (const id of ["checkpoint", "adapter", "model-detail"]) byId(id).textContent = "Loading…";
+    byId("polish-destination").textContent = cloud ? "Checking your cloud connection…" : "The local editor processes this passage on your computer.";
+  }
+  updateControls();
   try {
-    const response = await fetch("/api/status", { cache: "no-store" });
+    const response = await fetch(cloud ? "/api/polish/connection" : "/api/status", { cache: "no-store" });
     if (!response.ok) throw new Error();
     const status = await response.json();
-    modelReady = status.ready === true;
-    byId("checkpoint").textContent = status.model || "Unavailable";
-    byId("adapter").textContent = status.adapter || "Unavailable";
-    byId("model-detail").textContent = status.detail || (modelReady ? "" : "Check the editor server and refresh the model status.");
+    if (version !== statusVersion) return;
+    connection = status;
+    connection.ready = status.ready === true && (!cloud || Boolean(status.target && status.model && status.host));
   } catch {
-    modelReady = false;
-    byId("checkpoint").textContent = "Unavailable";
-    byId("adapter").textContent = "Unavailable";
-    byId("model-detail").textContent = "The editor server could not be reached. Reconnect and refresh the model status.";
+    if (version !== statusVersion) return;
+    connection = {ready: false, detail: "Margin could not check the connection. Reconnect and refresh the model status."};
   }
-  modelChecked = true;
-  byId("refresh").disabled = false;
-  byId("model-state").textContent = modelReady ? "Local model ready" : "Model unavailable";
-  byId("model-dot").className = modelReady ? "dot ready" : "dot offline";
+  checkingModel = false;
+  const {ready, model, host, adapter, detail, mode} = connection;
+  byId("checkpoint").textContent = model || "Unavailable";
+  byId("adapter").textContent = (cloud ? host : adapter) || "Unavailable";
+  byId("model-detail").textContent = detail || (ready ? "Ready for polishing." : "Check the model settings.");
+  byId("model-state").textContent = ready ? (cloud ? "Cloud model ready" : "Local model ready") : "Model unavailable";
+  byId("model-dot").className = ready ? "dot ready" : "dot offline";
+  let destination = "The local editor processes this passage on your computer.";
+  if (cloud && ready) {
+    const via = mode === "chatgpt" ? "your ChatGPT plan" : "your configured API connection";
+    destination = "Suggest edits sends this passage to " + host + " for " + model + " using " + via + ".";
+    if (previous && previous !== connectionKey()) destination = "Your connection changed. " + destination;
+  } else if (cloud) {
+    destination = (detail ? detail + " " : "") + "Open Connection settings to choose a ChatGPT plan or API model.";
+  }
+  byId("polish-destination").textContent = destination;
   updateControls();
   renderSuggestions();
 }
@@ -219,6 +263,10 @@ async function requestSuggestions() {
   if (suggestButton.disabled) return;
   const version = draftVersion;
   const text = draft.value;
+  const source = modelSource.value;
+  const selectedModel = modelLabel();
+  const selectedKey = connectionKey();
+  const body = source === "cloud" ? {text, source, target: connection.target} : {text};
   pendingVersion = version;
   requestError = "";
   updateControls();
@@ -226,12 +274,15 @@ async function requestSuggestions() {
   byId("feedback").textContent = "Review in progress.";
   try {
     const response = await fetch("/api/suggest", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text })
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     });
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || payload.message || "The request failed. Try again.");
+    if (!response.ok) {
+      if (source === "cloud" && response.status === 409) connection = null;
+      throw new Error(payload.error || payload.message || "The request failed. Try again.");
+    }
     if (version === draftVersion) {
-      result = validatedResult(text, payload);
+      result = {...validatedResult(text, payload), model: selectedModel, connectionKey: selectedKey};
       const count = result.edits.length;
       byId("feedback").textContent = count ? count + (count === 1 ? " suggestion ready." : " suggestions ready.") : "Review complete.";
     }
@@ -242,6 +293,7 @@ async function requestSuggestions() {
     }
   } finally {
     pendingVersion = null;
+    if (source === "cloud" && connection === null) checkModel();
     updateControls();
     renderSuggestions();
     if (currentView === "review") renderReviewed();
@@ -257,6 +309,16 @@ byId("example").addEventListener("click", () => {
   draft.focus();
 });
 byId("refresh").addEventListener("click", checkModel);
+modelSource.addEventListener("change", () => {
+  connection = null;
+  requestError = "";
+  byId("feedback").textContent = "";
+  checkModel();
+  renderSuggestions();
+});
+window.addEventListener("focus", () => {
+  if (modelSource.value === "cloud") checkModel();
+});
 suggestButton.addEventListener("click", requestSuggestions);
 draft.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -298,6 +360,7 @@ copyButton.addEventListener("click", async () => {
   }
 });
 
+modelSource.value = new URLSearchParams(location.search).get("model") === "cloud" ? "cloud" : "local";
 updateControls();
 renderSuggestions();
 checkModel();
