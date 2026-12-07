@@ -136,7 +136,8 @@ def bundle():
     # contain checkpoints, unblinding keys or generated manuscript passages.
     paths = [
         ROOT / "pyproject.toml", ROOT / "README.md", ROOT / "LICENSE",
-        ROOT / "docs/qwen36-tcs.md", MODEL, TRAIN, OLMO, RUN / "preflight.json", COHORT,
+        ROOT / "docs/margin.md", ROOT / "docs/pipeline.md", ROOT / "docs/qwen36-tcs.md",
+        MODEL, TRAIN, OLMO, RUN / "preflight.json", COHORT,
         INPUTS / "dataset/manifest.json",
         *(INPUTS / f"dataset/sft/{split}.jsonl" for split in ("train", "validation", "test")),
         *(ROOT / "scripts" / name for name in
