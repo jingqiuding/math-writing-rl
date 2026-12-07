@@ -1,11 +1,11 @@
 import json
 from http.client import HTTPConnection
-from threading import Thread
+from threading import Event, Thread
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from mathwriting_rl.manuscript_review import Reviewer
-from mathwriting_rl.polish_app import PolishServer
+from mathwriting_rl.polish_app import PolishHandler, PolishServer
 
 
 class ReviewRouteTests(TestCase):
@@ -30,6 +30,24 @@ class ReviewRouteTests(TestCase):
         conn.request(method, path, json.dumps(body) if body is not None else None, headers)
         response = conn.getresponse()
         return response.status, response.read()
+
+    def test_can_select_model_immediately_after_a_rejected_selection(self):
+        finish_first_handler = Event()
+        send_json = PolishHandler._json
+
+        def send_then_wait(handler, status, payload):
+            send_json(handler, status, payload)
+            if status == 400:
+                # The client has the response, but its server thread hasn't returned.
+                finish_first_handler.wait(timeout=5)
+
+        with patch.object(PolishHandler, "_json", send_then_wait):
+            try:
+                route = "/api/review/mode"
+                self.assertEqual(self.request("POST", route, {"mode": "invalid"})[0], 400)
+                self.assertEqual(self.request("POST", route, {"mode": "api_key"})[0], 200)
+            finally:
+                finish_first_handler.set()
 
     def test_save_model_id_replaces_reviewer_without_sending_passage_or_echoing_key(self):
         self.server.reviewer = Reviewer()

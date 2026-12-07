@@ -148,7 +148,7 @@ class PolishHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, self.server.plan_status())
             return
         if path == "/api/chatgpt/models":
-            self._plan_action(path, {})
+            self._json(*self._plan_action(path, {}))
             return
         if path == "/api/review/example":
             self._json(HTTPStatus.OK, worked_example())
@@ -188,10 +188,10 @@ class PolishHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Send a valid JSON object."})
             return
         if path == "/api/review/settings":
-            self._save_review_settings(data)
+            self._json(*self._save_review_settings(data))
             return
         if path in ("/api/review/mode", "/api/chatgpt/connect", "/api/chatgpt/disconnect"):
-            self._plan_action(path, data)
+            self._json(*self._plan_action(path, data))
             return
         try:
             text = data.get("text")
@@ -202,57 +202,51 @@ class PolishHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a passage."})
             return
         if path == "/api/review":
-            self._review(data)
+            self._json(*self._review(data))
             return
         if len(text) > MAX_CHARACTERS:
             self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
                 "error": f"Use up to {MAX_CHARACTERS:,} characters per passage."
             })
             return
-        self._suggest(text, data)
+        self._json(*self._suggest(text, data))
 
-    def _suggest(self, text: str, data: dict) -> None:
+    def _suggest(self, text: str, data: dict) -> tuple[HTTPStatus, dict]:
         source = data.get("source", "local")
         if source not in ("local", "cloud") or (source == "local" and "target" in data):
-            self._json(HTTPStatus.BAD_REQUEST, {"error": "Choose a polishing model and try again."})
-            return
+            return HTTPStatus.BAD_REQUEST, {"error": "Choose a polishing model and try again."}
         server = self.server
         lock = server.review_lock if source == "cloud" else server.generation_lock
         if not lock.acquire(blocking=False):
-            self._json(HTTPStatus.CONFLICT, {
+            return HTTPStatus.CONFLICT, {
                 "error": "The selected model is busy. Try again when the current request finishes."
-            })
-            return
+            }
         try:
             if source == "cloud":
                 connection = server.polish_connection()
                 if not connection["ready"]:
-                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": connection["detail"]})
-                    return
+                    return HTTPStatus.SERVICE_UNAVAILABLE, {"error": connection["detail"]}
                 if data.get("target") != connection["target"]:
-                    self._json(HTTPStatus.CONFLICT, {
+                    return HTTPStatus.CONFLICT, {
                         "error": "The model connection changed. Refresh the connection before requesting edits."
-                    })
-                    return
+                    }
                 if connection["mode"] == "chatgpt":
                     candidates = server.plan_reviewer.polish(connection["model"], text)
                 else:
                     candidates = server.reviewer.polish(text)
             else:
                 candidates = server.editor.generate(text)
-            result = suggest_from_candidates(text, candidates)
-            self._json(HTTPStatus.OK, result)
+            return HTTPStatus.OK, suggest_from_candidates(text, candidates)
         except ValueError as exc:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
         except RuntimeError as exc:
-            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
         finally:
             lock.release()
 
-    def _save_review_settings(self, data: dict) -> None:
+    def _save_review_settings(self, data: dict) -> tuple[HTTPStatus, dict]:
         if not self.server.review_lock.acquire(blocking=False):
-            self._json(HTTPStatus.CONFLICT, {"error": "Save the settings after the current model request finishes."})
-            return
+            return HTTPStatus.CONFLICT, {"error": "Save the settings after the current model request finishes."}
         try:
             base_url = data.get("base_url", "")
             reviewer = self.server.reviewer.with_settings(
@@ -262,17 +256,16 @@ class PolishHandler(BaseHTTPRequestHandler):
             )
             self.server.reviewer = reviewer
             self.server.select_connection("api_key")
-            self._json(HTTPStatus.OK, self.server.review_status())
+            return HTTPStatus.OK, self.server.review_status()
         except ValueError as exc:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
         finally:
             self.server.review_lock.release()
 
-    def _plan_action(self, path: str, data: dict) -> None:
+    def _plan_action(self, path: str, data: dict) -> tuple[HTTPStatus, dict]:
         server = self.server
         if not server.review_lock.acquire(blocking=False):
-            self._json(HTTPStatus.CONFLICT, {"error": "A model request or account change is in progress. Try again shortly."})
-            return
+            return HTTPStatus.CONFLICT, {"error": "A model request or account change is in progress. Try again shortly."}
         try:
             if path == "/api/chatgpt/connect":
                 new_account = data.get("new_account", False)
@@ -308,15 +301,15 @@ class PolishHandler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("Choose ChatGPT plan or API key for this review.")
                 result = server.plan_status()
-            self._json(HTTPStatus.OK, result)
+            return HTTPStatus.OK, result
         except ValueError as exc:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
         except RuntimeError as exc:
-            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
         finally:
             server.review_lock.release()
 
-    def _review(self, data: dict) -> None:
+    def _review(self, data: dict) -> tuple[HTTPStatus, dict]:
         for field, limit in REVIEW_LIMITS.items():
             value = data.get(field, "")
             try:
@@ -324,16 +317,13 @@ class PolishHandler(BaseHTTPRequestHandler):
                     raise ValueError
                 value.encode("utf-8")
             except ValueError:
-                self._json(HTTPStatus.BAD_REQUEST, {"error": f"Use plain text for {field}."})
-                return
+                return HTTPStatus.BAD_REQUEST, {"error": f"Use plain text for {field}."}
             if len(value) > limit:
-                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
+                return HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
                     "error": f"Use up to {limit:,} characters for {field}."
-                })
-                return
+                }
         if not self.server.review_lock.acquire(blocking=False):
-            self._json(HTTPStatus.CONFLICT, {"error": "The model connection is busy. Try again shortly."})
-            return
+            return HTTPStatus.CONFLICT, {"error": "The model connection is busy. Try again shortly."}
         try:
             mode, model = self.server.selection
             if mode == "chatgpt":
@@ -347,11 +337,9 @@ class PolishHandler(BaseHTTPRequestHandler):
                 expected = {"model": model, "base_url": status.get("base_url")}
                 ready, detail = status["ready"], status["detail"]
             if ("target" in data or mode == "chatgpt") and data.get("target") != expected:
-                self._json(HTTPStatus.CONFLICT, {"error": "The review model changed. Refresh model settings before running this review."})
-                return
+                return HTTPStatus.CONFLICT, {"error": "The review model changed. Refresh model settings before running this review."}
             if not ready:
-                self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": detail})
-                return
+                return HTTPStatus.SERVICE_UNAVAILABLE, {"error": detail}
             query = data.get("query", "").strip()
             sources = []
             warning = None
@@ -367,14 +355,14 @@ class PolishHandler(BaseHTTPRequestHandler):
                 report = self.server.plan_reviewer.review(model, *args)
             else:
                 report = self.server.reviewer.review(*args)
-            self._json(HTTPStatus.OK, {
+            return HTTPStatus.OK, {
                 **report, "model": model, "mode": mode, "query": query, "source_count": len(sources),
                 "literature_warning": warning,
-            })
+            }
         except ValueError as exc:
-            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
         except RuntimeError as exc:
-            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
         finally:
             self.server.review_lock.release()
 
