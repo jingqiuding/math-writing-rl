@@ -3,6 +3,10 @@
 const byId = (id) => document.getElementById(id);
 const draft = byId("draft");
 const modelSource = byId("polish-source");
+const apiModel = byId("cloud-model-id");
+const apiUrl = byId("cloud-provider-url");
+const apiKey = byId("cloud-api-key");
+const planPicker = byId("cloud-plan-model");
 const suggestButton = byId("suggest");
 const copyButton = byId("copy");
 const suggestionsBody = byId("suggestions-body");
@@ -17,6 +21,10 @@ let pendingVersion = null;
 let result = null;
 let requestError = "";
 let currentView = "draft";
+let apiSettings = null;
+let editingApi = false;
+let planChoice = "";
+let savingSettings = false;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -48,9 +56,17 @@ function updateControls() {
   draft.setAttribute("aria-invalid", String(size > limit));
   byId("example").hidden = draft.value.length > 0;
   const reviewed = result !== null && result.connectionKey === connectionKey();
-  suggestButton.disabled = checkingModel || !connectionKey() || pendingVersion !== null || reviewed || size > limit || !draft.value.trim();
-  modelSource.disabled = pendingVersion !== null;
-  byId("refresh").disabled = checkingModel || pendingVersion !== null;
+  const busy = pendingVersion !== null || savingSettings;
+  const pendingSettings = modelSource.value === "cloud" && (editingApi || Boolean(planChoice));
+  suggestButton.disabled = busy || checkingModel || pendingSettings || !connectionKey() || reviewed || size > limit || !draft.value.trim();
+  modelSource.disabled = busy;
+  byId("refresh").disabled = busy || checkingModel;
+  for (const field of [apiModel, apiUrl, apiKey]) field.readOnly = busy;
+  byId("cloud-api-save").disabled = busy || !apiSettings;
+  byId("cloud-api-discard").hidden = !editingApi;
+  byId("cloud-api-discard").disabled = busy;
+  planPicker.disabled = busy || planPicker.options.length < 2;
+  byId("cloud-plan-use").disabled = busy || editingApi || !planChoice;
   const label = pendingVersion !== null ? "Polishing…" : reviewed ? "Reviewed" : "Suggest edits";
   suggestButton.firstChild.textContent = label + " ";
   copyButton.disabled = !draft.value.trim();
@@ -196,13 +212,127 @@ function onDraftChange() {
   if (currentView === "review") renderReviewed();
 }
 
+async function settingsRequest(url, data) {
+  const options = data === undefined ? {cache: "no-store"} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)
+  };
+  const response = await fetch(url, options);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || "Could not update the model connection.");
+  return payload;
+}
+
+function providerEndpoint(value) {
+  return (value.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+}
+
+function updateKeyHint() {
+  const url = providerEndpoint(apiUrl.value);
+  let host = "";
+  try { host = new URL(url).hostname; } catch { /* The URL field also validates on submit. */ }
+  const keepKey = apiSettings?.has_key && url === providerEndpoint(apiSettings.base_url);
+  const loopback = host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
+  apiKey.required = !keepKey && !loopback;
+  byId("cloud-key-hint").textContent = keepKey ? "A key is saved for this endpoint. Leave blank to keep it."
+    : loopback ? "Optional for a local endpoint." : "Enter the key for this endpoint.";
+}
+
+function restoreApiSettings() {
+  apiModel.value = apiSettings?.model || "";
+  apiUrl.value = apiSettings?.base_url || "";
+  apiKey.value = "";
+  editingApi = false;
+  updateKeyHint();
+}
+
+async function loadApiSettings(version) {
+  try {
+    const status = await settingsRequest("/api/review/status");
+    if (version !== statusVersion) return;
+    apiSettings = status;
+    if (!editingApi) restoreApiSettings();
+    else updateKeyHint();
+  } catch {
+    if (version !== statusVersion) return;
+    apiSettings = null;
+    byId("cloud-save-detail").textContent = "Could not load API settings. Refresh model status to retry.";
+  }
+  updateControls();
+}
+
+async function loadPlanPicker(version) {
+  try {
+    const auth = await settingsRequest("/api/chatgpt/status");
+    if (version !== statusVersion) return;
+    const signedIn = auth.connected && !auth.connecting;
+    byId("cloud-plan-controls").hidden = !signedIn;
+    byId("cloud-plan-link-label").textContent = signedIn ? "ChatGPT account settings" : "Connect a ChatGPT plan";
+    byId("cloud-plan-detail").textContent = auth.connecting ? "Finish sign-in in the ChatGPT tab." : "";
+    if (!signedIn) {
+      planChoice = "";
+      planPicker.replaceChildren();
+    } else {
+      const {models, catalog} = await settingsRequest("/api/chatgpt/models");
+      if (version !== statusVersion) return;
+      const labels = new Map((catalog || []).map(entry => [entry.slug, entry.display_name]));
+      const choices = [new Option("Choose a model", "")];
+      choices[0].disabled = auth.mode === "chatgpt" && models.includes(auth.model);
+      for (const id of models) {
+        const name = labels.get(id);
+        choices.push(new Option(name && name !== id ? name + " (" + id + ")" : id, id));
+      }
+      if (!models.includes(planChoice) || (auth.mode === "chatgpt" && auth.model === planChoice)) planChoice = "";
+      planPicker.replaceChildren(...choices);
+      planPicker.value = planChoice || (auth.mode === "chatgpt" && models.includes(auth.model) ? auth.model : "");
+      if (!models.length) byId("cloud-plan-detail").textContent = "No eligible models are available for this plan.";
+    }
+  } catch {
+    if (version !== statusVersion) return;
+    planPicker.replaceChildren();
+    planChoice = "";
+    byId("cloud-plan-detail").textContent = "Could not load ChatGPT models. Refresh model status to retry.";
+  }
+  updateControls();
+}
+
+async function useCloudSettings(url, data) {
+  if (savingSettings || pendingVersion !== null) return;
+  // Disregard status reads that started before this explicit connection change.
+  statusVersion++;
+  savingSettings = true;
+  updateControls();
+  const feedback = byId("cloud-save-detail");
+  feedback.textContent = "Updating the model connection…";
+  try {
+    const status = await settingsRequest(url, data);
+    if (url === "/api/review/settings") {
+      apiSettings = status;
+      restoreApiSettings();
+      feedback.textContent = status.ready ? "API model selected." : status.detail;
+    } else {
+      feedback.textContent = "ChatGPT plan model selected.";
+    }
+    planChoice = "";
+    requestError = "";
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    savingSettings = false;
+    await checkModel();
+  }
+}
+
 async function checkModel() {
-  if (pendingVersion !== null) return;
+  if (pendingVersion !== null || savingSettings) return;
   const version = ++statusVersion;
   const cloud = modelSource.value === "cloud";
   const previous = connectionKey();
   checkingModel = true;
-  byId("cloud-settings").hidden = !cloud;
+  byId("cloud-controls").hidden = !cloud;
+  if (cloud) {
+    loadApiSettings(version);
+    loadPlanPicker(version);
+  }
   byId("model-attribute").textContent = cloud ? "Provider" : "Adapter";
   if (!connection) {
     byId("model-state").textContent = "Checking model";
@@ -235,7 +365,7 @@ async function checkModel() {
     destination = "Suggest edits sends this passage to " + host + " for " + model + " using " + via + ".";
     if (previous && previous !== connectionKey()) destination = "Your connection changed. " + destination;
   } else if (cloud) {
-    destination = (detail ? detail + " " : "") + "Open Connection settings to choose a ChatGPT plan or API model.";
+    destination = "Choose an API model or connect your ChatGPT plan to polish this passage.";
   }
   byId("polish-destination").textContent = destination;
   updateControls();
@@ -309,6 +439,31 @@ byId("example").addEventListener("click", () => {
   draft.focus();
 });
 byId("refresh").addEventListener("click", checkModel);
+byId("cloud-api-form").addEventListener("input", () => {
+  editingApi = true;
+  updateKeyHint();
+  byId("cloud-save-detail").textContent = "Use API model to apply these settings.";
+  updateControls();
+});
+byId("cloud-api-discard").addEventListener("click", () => {
+  restoreApiSettings();
+  byId("cloud-save-detail").textContent = "";
+  updateControls();
+});
+byId("cloud-api-form").addEventListener("submit", event => {
+  event.preventDefault();
+  updateKeyHint();
+  if (!apiSettings || !event.currentTarget.reportValidity()) return;
+  useCloudSettings("/api/review/settings", {model: apiModel.value.trim(), base_url: apiUrl.value.trim(), api_key: apiKey.value});
+});
+planPicker.addEventListener("change", () => {
+  planChoice = connection?.mode === "chatgpt" && connection.model === planPicker.value ? "" : planPicker.value;
+  byId("cloud-save-detail").textContent = planChoice ? "Use ChatGPT model to apply this selection." : "";
+  updateControls();
+});
+byId("cloud-plan-use").addEventListener("click", () => {
+  if (planChoice && !editingApi) useCloudSettings("/api/review/mode", {mode: "chatgpt", model: planChoice});
+});
 modelSource.addEventListener("change", () => {
   connection = null;
   requestError = "";
@@ -360,7 +515,8 @@ copyButton.addEventListener("click", async () => {
   }
 });
 
-modelSource.value = new URLSearchParams(location.search).get("model") === "cloud" ? "cloud" : "local";
+modelSource.value = new URLSearchParams(location.search).get("model") === "cloud" || location.hash === "#cloud-model-id" ? "cloud" : "local";
 updateControls();
 renderSuggestions();
 checkModel();
+if (modelSource.value === "cloud" && location.hash === "#cloud-model-id") apiModel.focus();

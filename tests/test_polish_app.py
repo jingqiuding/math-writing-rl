@@ -29,6 +29,15 @@ class PolishAppTests(unittest.TestCase):
         return self.request("POST", "/api/suggest", json.dumps({"text": text}),
                             {"Content-Type": "application/json"})
 
+    def test_polish_page_has_labeled_controls_for_both_cloud_model_ids(self):
+        status, content = self.request("GET", "/?model=cloud")
+        self.assertEqual(status, 200)
+        page = content.decode()
+        for tag, field in (("input", "cloud-model-id"), ("select", "cloud-plan-model")):
+            with self.subTest(field=field):
+                self.assertRegex(page, rf'<{tag}\b[^>]*\bid="{field}"')
+                self.assertRegex(page, rf'<label\b[^>]*\bfor="{field}"')
+
     def test_real_routes_and_individually_applicable_edits(self):
         for resource in ("/", "/app.js", "/styles.css"):
             status, content = self.request("GET", resource)

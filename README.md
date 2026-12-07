@@ -56,16 +56,19 @@ local port or press Ctrl+C in the terminal to stop it. After package installatio
 
 For cloud-only use, start Margin with
 `PYTHONPATH=src python3 -m mathwriting_rl.polish_app`. You can skip the GGUF
-downloads and local model setup. On **Polish**, choose **Cloud model** under
-**Polishing model**. Open **Connection settings** to sign in with an eligible
-ChatGPT plan (install `python -m pip install -e '.[review]'` for sign-in) or
-configure an OpenAI-compatible Chat Completions endpoint.
-For your own fine-tuned editor on RunPod, enter the endpoint URL and model ID
-of the running inference server. The hosted server must load your editor and
-its adapter.
+downloads and local model setup. On **Polish**, choose **Cloud model**.
 
-Return to **Polish**, check the displayed provider and model, then click
-**Suggest edits**. This sends the passage to that model. The browser shows
+- **Provider API or RunPod.** Type the model ID supplied by your provider,
+  enter its base URL and API key, and click **Use API model**. For a self-hosted
+  fine-tune, use the ID under which your inference server serves the editor
+  and its adapter. [Open the model ID field](http://127.0.0.1:8765/?model=cloud#cloud-model-id)
+- **ChatGPT plan.** Install the sign-in dependency with
+  `python -m pip install -e '.[review]'` and connect an eligible ChatGPT
+  account. On **Polish**, choose one of the model IDs available to that account
+  and click **Use ChatGPT model**.
+
+Check the displayed provider and model, then click **Suggest edits**.
+This sends the passage to that model. The browser shows
 individual changes for you to accept or dismiss. Polish and Review share the
 provider connection, and choosing **Local editor** uses the local LoRA.
 

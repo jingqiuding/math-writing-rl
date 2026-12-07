@@ -32,6 +32,51 @@
       <h1 id="title">Polish a <em>passage.</em></h1>
       <p>Paste a paragraph of mathematical writing and choose which edits to keep.</p>
     </section>
+    <section class="panel polish-model" aria-label="Polishing model">
+      <div class="polish-model-controls">
+        <label for="polish-source">Polishing model</label>
+        <select id="polish-source" aria-describedby="polish-destination">
+          <option value="local" selected>Local editor</option>
+          <option value="cloud">Cloud model</option>
+        </select>
+      </div>
+      <div id="cloud-controls" hidden>
+        <form id="cloud-api-form" autocomplete="off">
+          <div class="settings-grid">
+            <div>
+              <label for="cloud-model-id">Cloud model ID</label>
+              <input id="cloud-model-id" type="text" required maxlength="256" spellcheck="false" autocapitalize="none" placeholder="Model ID from your provider or RunPod">
+            </div>
+            <div>
+              <label for="cloud-provider-url">Provider base URL</label>
+              <input id="cloud-provider-url" type="url" spellcheck="false" autocapitalize="none" placeholder="https://api.openai.com/v1" aria-describedby="cloud-url-hint">
+              <p id="cloud-url-hint" class="field-hint">Defaults to OpenAI. For RunPod, enter your model server’s base URL.</p>
+            </div>
+            <div>
+              <label for="cloud-api-key">API key</label>
+              <input id="cloud-api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="cloud-key-hint">
+              <p id="cloud-key-hint" class="field-hint">Enter the key for this endpoint.</p>
+            </div>
+          </div>
+          <div class="cloud-actions">
+            <button id="cloud-api-save" class="choice accept" type="submit" disabled>Use API model</button>
+            <button id="cloud-api-discard" class="text-button" type="button" hidden>Discard changes</button>
+            <span class="field-hint">Uses this API connection for Polish and Review.</span>
+          </div>
+        </form>
+        <div class="cloud-plan-row">
+          <div id="cloud-plan-controls" class="plan-model-controls" hidden>
+            <label for="cloud-plan-model">ChatGPT plan model</label>
+            <select id="cloud-plan-model"></select>
+            <button id="cloud-plan-use" class="choice accept" type="button" disabled>Use ChatGPT model</button>
+          </div>
+          <a id="cloud-settings" class="settings-link" href="/review?signin=1#chatgpt-plan" target="_blank" rel="noopener noreferrer"><span id="cloud-plan-link-label">Connect a ChatGPT plan</span> <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
+          <p id="cloud-plan-detail" class="field-hint" role="status"></p>
+        </div>
+        <p id="cloud-save-detail" class="settings-feedback" role="status"></p>
+      </div>
+      <p class="field-hint" id="polish-destination" role="status">The local editor processes this passage on your computer.</p>
+    </section>
     <div class="workbench">
       <section class="panel passage-panel" aria-labelledby="passage-title">
         <header class="panel-head">
@@ -48,17 +93,6 @@
         </div>
         <div id="review-view" class="writing-view" role="tabpanel" aria-labelledby="review-tab" hidden>
           <div id="reviewed" tabindex="0" aria-label="Reviewed passage"></div>
-        </div>
-        <div class="polish-model">
-          <div class="polish-model-controls">
-            <label for="polish-source">Polishing model</label>
-            <select id="polish-source" aria-describedby="polish-destination">
-              <option value="local" selected>Local editor</option>
-              <option value="cloud">Cloud model</option>
-            </select>
-            <a id="cloud-settings" class="settings-link" href="/review#model-settings" target="_blank" rel="noopener noreferrer" hidden>Connection settings <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
-          </div>
-          <p class="field-hint" id="polish-destination" role="status">The local editor processes this passage on your computer.</p>
         </div>
         <div class="panel-footer">
           <div id="limit-text" class="counter"><span id="word-count">0 words</span><span id="length-count">0 / 4,000 characters</span></div>
