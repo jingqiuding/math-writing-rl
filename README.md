@@ -13,6 +13,7 @@ PYTHONPATH=src python3 -m mathwriting_rl.polish_app
 ```
 
 - **Try it offline.** Open **Review** and choose **Try a worked example** to see comments on a greedy matching argument. The example runs without model weights, an account, or a GPU. [Open the review page](http://127.0.0.1:8765/review)
+- **Review a paper.** Upload a PDF, LaTeX, Markdown, or text file, check the extracted sections, then run the review with your selected model. Each note links to a passage in the paper. [Open the paper uploader](http://127.0.0.1:8765/review#paper-upload)
 - **Polish your own paragraph.** Choose **Cloud model** and enter your provider's **Cloud model ID**, or connect an eligible ChatGPT plan and select a model from its list. To use the fine-tuned OLMo 2 7B editor locally, follow the GGUF and LoRA setup instructions. [Open the cloud model field](http://127.0.0.1:8765/?model=cloud#cloud-model-id) · [Margin setup and usage](docs/margin.md)
 
 ## What the editing experiment found
