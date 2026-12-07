@@ -10,27 +10,89 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import urlsplit
+from uuid import uuid4
 
+from .chatgpt_auth import ChatGPTAuth
+from .chatgpt_review import ChatGPTReviewer
+from .manuscript_review import Reviewer
 from .polish_model import LocalEditor
 from .polish_suggestions import suggest_from_candidates
+from .review_evidence import search_literature, worked_example
 
 
 MAX_CHARACTERS = 4000
+REVIEW_LIMITS = {"text": 24000, "bibliography": 8000, "query": 240}
 # JSON may encode one supplementary character as two six-byte escape sequences.
 MAX_BODY_BYTES = 12 * MAX_CHARACTERS + 2048
+MAX_REVIEW_BODY_BYTES = 12 * sum(REVIEW_LIMITS.values()) + 2048
+POST_LIMITS = {
+    "/api/suggest": MAX_BODY_BYTES,
+    "/api/review": MAX_REVIEW_BODY_BYTES,
+    "/api/review/settings": 65536,
+    "/api/review/mode": 4096,
+    "/api/chatgpt/connect": 4096,
+    "/api/chatgpt/disconnect": 4096,
+}
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/index.html": ("index.html", "text/html"),
     "/app.js": ("app.js", "text/javascript"),
+    "/review": ("review.html", "text/html"),
+    "/review.js": ("review.js", "text/javascript"),
+    "/chatgpt-mark.svg": ("chatgpt-mark.svg", "image/svg+xml"),
     "/styles.css": ("styles.css", "text/css"),
 }
 
 
 class PolishServer(ThreadingHTTPServer):
-    def __init__(self, port: int, editor: LocalEditor):
+    def __init__(self, port: int, editor: LocalEditor, reviewer: Reviewer | None = None,
+                 chatgpt: ChatGPTAuth | None = None):
         super().__init__(("127.0.0.1", port), PolishHandler)
         self.editor = editor
         self.generation_lock = threading.Lock()
+        self.reviewer = reviewer if reviewer is not None else Reviewer()
+        self.review_lock = threading.Lock()
+        self.chatgpt = chatgpt if chatgpt is not None else ChatGPTAuth()
+        self.plan_reviewer = ChatGPTReviewer(self.chatgpt)
+        self.plan_models: set[str] = set()
+        self.select_connection("api_key")
+
+    def select_connection(self, mode: str, model: str = "") -> None:
+        self.selection = (mode, model)
+        # A different API key or account can use the exact same host and model.
+        # Give each selection its own identifier, including after a server restart.
+        self.connection_revision = uuid4().hex
+
+    def polish_connection(self) -> dict:
+        revision = self.connection_revision
+        mode, model = self.selection
+        if mode == "chatgpt":
+            account = self.chatgpt.status()
+            ready = bool(model and account["connected"] and not account["connecting"])
+            host = "api.openai.com"
+            detail = "" if ready else "Connect ChatGPT and choose an available model in model settings."
+        else:
+            status = self.reviewer.status()
+            model, host = status.get("model", ""), status.get("host", "")
+            ready = status["ready"]
+            detail = "" if ready else status["detail"]
+        return {"mode": mode, "model": model, "host": host, "ready": ready, "detail": detail,
+                "target": {"revision": revision} if ready else None}
+
+    def review_status(self) -> dict:
+        mode, model = self.selection
+        return {**self.reviewer.status(), "mode": mode, "plan_model": model}
+
+    def plan_status(self) -> dict:
+        mode, model = self.selection
+        return {**self.chatgpt.status(), "mode": mode, "model": model}
+
+    def server_close(self) -> None:
+        try:
+            if hasattr(self, "chatgpt"):
+                self.chatgpt.close()
+        finally:
+            super().server_close()
 
 
 class PolishHandler(BaseHTTPRequestHandler):
@@ -76,6 +138,21 @@ class PolishHandler(BaseHTTPRequestHandler):
         if path == "/api/status":
             self._json(HTTPStatus.OK, self.server.editor.status())
             return
+        if path == "/api/polish/connection":
+            self._json(HTTPStatus.OK, self.server.polish_connection())
+            return
+        if path == "/api/review/status":
+            self._json(HTTPStatus.OK, self.server.review_status())
+            return
+        if path == "/api/chatgpt/status":
+            self._json(HTTPStatus.OK, self.server.plan_status())
+            return
+        if path == "/api/chatgpt/models":
+            self._plan_action(path, {})
+            return
+        if path == "/api/review/example":
+            self._json(HTTPStatus.OK, worked_example())
+            return
         if path not in ASSETS:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
             return
@@ -86,11 +163,12 @@ class PolishHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._is_local_request():
             return
-        if urlsplit(self.path).path != "/api/suggest":
+        path = urlsplit(self.path).path
+        if path not in POST_LIMITS:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown request."})
             return
         if self.headers.get_content_type() != "application/json":
-            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Send a JSON passage."})
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Send a JSON object."})
             return
         try:
             size = int(self.headers.get("Content-Length", ""))
@@ -99,30 +177,69 @@ class PolishHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Missing or invalid request length."})
             return
-        if size > MAX_BODY_BYTES:
-            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Send a shorter passage."})
+        if size > POST_LIMITS[path]:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "The request is too large."})
             return
         try:
             data = json.loads(self.rfile.read(size).decode("utf-8"))
-            text = data.get("text") if isinstance(data, dict) else None
+            if not isinstance(data, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "Send a valid JSON object."})
+            return
+        if path == "/api/review/settings":
+            self._save_review_settings(data)
+            return
+        if path in ("/api/review/mode", "/api/chatgpt/connect", "/api/chatgpt/disconnect"):
+            self._plan_action(path, data)
+            return
+        try:
+            text = data.get("text")
             if not isinstance(text, str) or not text.strip():
                 raise ValueError
             text.encode("utf-8")  # Reject isolated surrogate code points in escaped JSON.
-        except (ValueError, RecursionError):
-            self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a passage to polish."})
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a passage."})
+            return
+        if path == "/api/review":
+            self._review(data)
             return
         if len(text) > MAX_CHARACTERS:
             self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
                 "error": f"Use up to {MAX_CHARACTERS:,} characters per passage."
             })
             return
-        if not self.server.generation_lock.acquire(blocking=False):
+        self._suggest(text, data)
+
+    def _suggest(self, text: str, data: dict) -> None:
+        source = data.get("source", "local")
+        if source not in ("local", "cloud") or (source == "local" and "target" in data):
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "Choose a polishing model and try again."})
+            return
+        server = self.server
+        lock = server.review_lock if source == "cloud" else server.generation_lock
+        if not lock.acquire(blocking=False):
             self._json(HTTPStatus.CONFLICT, {
-                "error": "The editor is working on another passage. Try again when it finishes."
+                "error": "The selected model is busy. Try again when the current request finishes."
             })
             return
         try:
-            candidates = self.server.editor.generate(text)
+            if source == "cloud":
+                connection = server.polish_connection()
+                if not connection["ready"]:
+                    self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": connection["detail"]})
+                    return
+                if data.get("target") != connection["target"]:
+                    self._json(HTTPStatus.CONFLICT, {
+                        "error": "The model connection changed. Refresh the connection before requesting edits."
+                    })
+                    return
+                if connection["mode"] == "chatgpt":
+                    candidates = server.plan_reviewer.polish(connection["model"], text)
+                else:
+                    candidates = server.reviewer.polish(text)
+            else:
+                candidates = server.editor.generate(text)
             result = suggest_from_candidates(text, candidates)
             self._json(HTTPStatus.OK, result)
         except ValueError as exc:
@@ -130,7 +247,136 @@ class PolishHandler(BaseHTTPRequestHandler):
         except RuntimeError as exc:
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
         finally:
-            self.server.generation_lock.release()
+            lock.release()
+
+    def _save_review_settings(self, data: dict) -> None:
+        if not self.server.review_lock.acquire(blocking=False):
+            self._json(HTTPStatus.CONFLICT, {"error": "Save the settings after the current model request finishes."})
+            return
+        try:
+            base_url = data.get("base_url", "")
+            reviewer = self.server.reviewer.with_settings(
+                model=data.get("model"),
+                base_url="https://api.openai.com/v1" if base_url == "" else base_url,
+                api_key=data.get("api_key", ""),
+            )
+            self.server.reviewer = reviewer
+            self.server.select_connection("api_key")
+            self._json(HTTPStatus.OK, self.server.review_status())
+        except ValueError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        finally:
+            self.server.review_lock.release()
+
+    def _plan_action(self, path: str, data: dict) -> None:
+        server = self.server
+        if not server.review_lock.acquire(blocking=False):
+            self._json(HTTPStatus.CONFLICT, {"error": "A model request or account change is in progress. Try again shortly."})
+            return
+        try:
+            if path == "/api/chatgpt/connect":
+                new_account = data.get("new_account", False)
+                if not isinstance(new_account, bool):
+                    raise ValueError("Invalid account selection.")
+                result = server.chatgpt.start(client_id="new") if new_account else server.chatgpt.start()
+                server.select_connection("chatgpt")
+                server.plan_models.clear()
+            elif path == "/api/chatgpt/disconnect":
+                server.chatgpt.sign_out()
+                server.plan_models.clear()
+                server.select_connection(server.selection[0])
+                result = server.plan_status()
+            elif path == "/api/chatgpt/models":
+                account = server.chatgpt.status()
+                if not account["connected"] or account["connecting"]:
+                    raise ValueError("Connect ChatGPT and allow plan usage to see available models.")
+                catalog = server.plan_reviewer.catalog()
+                models = [entry["slug"] for entry in catalog]
+                server.plan_models = set(models)
+                result = {"models": models, "catalog": catalog}
+            else:
+                mode, model = data.get("mode"), data.get("model")
+                if mode == "api_key":
+                    server.select_connection("api_key")
+                elif mode == "chatgpt":
+                    account = server.chatgpt.status()
+                    if not account["connected"] or account["connecting"]:
+                        raise ValueError("Connect ChatGPT and allow plan usage first.")
+                    if not isinstance(model, str) or model not in server.plan_models:
+                        raise ValueError("Choose a model from your ChatGPT plan’s available models.")
+                    server.select_connection("chatgpt", model)
+                else:
+                    raise ValueError("Choose ChatGPT plan or API key for this review.")
+                result = server.plan_status()
+            self._json(HTTPStatus.OK, result)
+        except ValueError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except RuntimeError as exc:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+        finally:
+            server.review_lock.release()
+
+    def _review(self, data: dict) -> None:
+        for field, limit in REVIEW_LIMITS.items():
+            value = data.get(field, "")
+            try:
+                if not isinstance(value, str):
+                    raise ValueError
+                value.encode("utf-8")
+            except ValueError:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": f"Use plain text for {field}."})
+                return
+            if len(value) > limit:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
+                    "error": f"Use up to {limit:,} characters for {field}."
+                })
+                return
+        if not self.server.review_lock.acquire(blocking=False):
+            self._json(HTTPStatus.CONFLICT, {"error": "The model connection is busy. Try again shortly."})
+            return
+        try:
+            mode, model = self.server.selection
+            if mode == "chatgpt":
+                status = self.server.chatgpt.status()
+                expected = {"mode": mode, "model": model}
+                ready = status["connected"] and not status["connecting"] and bool(model)
+                detail = "Connect your ChatGPT plan and select a model before reviewing."
+            else:
+                status = self.server.reviewer.status()
+                model = status.get("model")
+                expected = {"model": model, "base_url": status.get("base_url")}
+                ready, detail = status["ready"], status["detail"]
+            if ("target" in data or mode == "chatgpt") and data.get("target") != expected:
+                self._json(HTTPStatus.CONFLICT, {"error": "The review model changed. Refresh model settings before running this review."})
+                return
+            if not ready:
+                self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": detail})
+                return
+            query = data.get("query", "").strip()
+            sources = []
+            warning = None
+            if query:
+                try:
+                    sources = search_literature(query)
+                    if not sources:
+                        warning = "No Crossref records matched these search terms. Try a title or author."
+                except RuntimeError:
+                    warning = "Crossref was unavailable. The review covers reasoning and simplifications."
+            args = (data["text"], data.get("bibliography", ""), sources)
+            if mode == "chatgpt":
+                report = self.server.plan_reviewer.review(model, *args)
+            else:
+                report = self.server.reviewer.review(*args)
+            self._json(HTTPStatus.OK, {
+                **report, "model": model, "mode": mode, "query": query, "source_count": len(sources),
+                "literature_warning": warning,
+            })
+        except ValueError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except RuntimeError as exc:
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+        finally:
+            self.server.review_lock.release()
 
 
 def main(argv: list[str] | None = None) -> None:

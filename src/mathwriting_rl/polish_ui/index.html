@@ -12,11 +12,15 @@
   <header class="masthead">
     <div class="frame masthead-inner">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span>Margin</div>
+      <nav class="mode-nav" aria-label="Writing tools">
+        <a href="/" aria-current="page">Polish</a>
+        <a href="/review">Review</a>
+      </nav>
       <details id="model-info">
         <summary><span id="model-dot" class="dot"></span><span id="model-state">Checking model</span><span class="chevron" aria-hidden="true"></span></summary>
         <div class="model-popover">
-          <strong>Local model</strong>
-          <dl><dt>Checkpoint</dt><dd id="checkpoint">Loading…</dd><dt>Adapter</dt><dd id="adapter">Loading…</dd></dl>
+          <strong>Polishing model</strong>
+          <dl><dt>Model</dt><dd id="checkpoint">Loading…</dd><dt id="model-attribute">Adapter</dt><dd id="adapter">Loading…</dd></dl>
           <p id="model-detail"></p>
           <button id="refresh" class="text-button" type="button">Refresh status</button>
         </div>
@@ -27,6 +31,51 @@
     <section class="intro" aria-labelledby="title">
       <h1 id="title">Polish a <em>passage.</em></h1>
       <p>Paste a paragraph of mathematical writing and choose which edits to keep.</p>
+    </section>
+    <section class="panel polish-model" aria-label="Polishing model">
+      <div class="polish-model-controls">
+        <label for="polish-source">Polishing model</label>
+        <select id="polish-source" aria-describedby="polish-destination">
+          <option value="local" selected>Local editor</option>
+          <option value="cloud">Cloud model</option>
+        </select>
+      </div>
+      <div id="cloud-controls" hidden>
+        <form id="cloud-api-form" autocomplete="off">
+          <div class="settings-grid">
+            <div>
+              <label for="cloud-model-id">Cloud model ID</label>
+              <input id="cloud-model-id" type="text" required maxlength="256" spellcheck="false" autocapitalize="none" placeholder="Model ID from your provider or RunPod">
+            </div>
+            <div>
+              <label for="cloud-provider-url">Provider base URL</label>
+              <input id="cloud-provider-url" type="url" spellcheck="false" autocapitalize="none" placeholder="https://api.openai.com/v1" aria-describedby="cloud-url-hint">
+              <p id="cloud-url-hint" class="field-hint">Defaults to OpenAI. For RunPod, enter your model server’s base URL.</p>
+            </div>
+            <div>
+              <label for="cloud-api-key">API key</label>
+              <input id="cloud-api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="cloud-key-hint">
+              <p id="cloud-key-hint" class="field-hint">Enter the key for this endpoint.</p>
+            </div>
+          </div>
+          <div class="cloud-actions">
+            <button id="cloud-api-save" class="choice accept" type="submit" disabled>Use API model</button>
+            <button id="cloud-api-discard" class="text-button" type="button" hidden>Discard changes</button>
+            <span class="field-hint">Uses this API connection for Polish and Review.</span>
+          </div>
+        </form>
+        <div class="cloud-plan-row">
+          <div id="cloud-plan-controls" class="plan-model-controls" hidden>
+            <label for="cloud-plan-model">ChatGPT plan model</label>
+            <select id="cloud-plan-model"></select>
+            <button id="cloud-plan-use" class="choice accept" type="button" disabled>Use ChatGPT model</button>
+          </div>
+          <a id="cloud-settings" class="settings-link" href="/review?signin=1#chatgpt-plan" target="_blank" rel="noopener noreferrer"><span id="cloud-plan-link-label">Connect a ChatGPT plan</span> <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
+          <p id="cloud-plan-detail" class="field-hint" role="status"></p>
+        </div>
+        <p id="cloud-save-detail" class="settings-feedback" role="status"></p>
+      </div>
+      <p class="field-hint" id="polish-destination" role="status">The local editor processes this passage on your computer.</p>
     </section>
     <div class="workbench">
       <section class="panel passage-panel" aria-labelledby="passage-title">

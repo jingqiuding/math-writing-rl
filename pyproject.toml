@@ -13,6 +13,7 @@ authors = [{ name = "Math Writing RL contributors" }]
 dependencies = []
 
 [project.optional-dependencies]
+review = ["PyJWT[crypto]>=2.7,<3"]
 train = [
   "accelerate==1.14.0",
   "bitsandbytes==0.50.1; platform_system == 'Linux'",
@@ -33,7 +34,7 @@ math-writing-polish = "mathwriting_rl.polish_app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mathwriting_rl = ["polish_ui/*.html", "polish_ui/*.css", "polish_ui/*.js"]
+mathwriting_rl = ["polish_ui/*.html", "polish_ui/*.css", "polish_ui/*.js", "polish_ui/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
