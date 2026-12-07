@@ -55,6 +55,45 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _provider_error_detail(error: HTTPError, host: str) -> str:
+    if error.code not in (404, 429):
+        return f"The review provider returned HTTP {error.code}. Check the model and provider settings."
+    # Provider error messages may contain submitted text. Only interpret known codes.
+    codes = ()
+    try:
+        body = error.read(8193)
+        if len(body) <= 8192:
+            detail = json.loads(body)["error"]
+            if isinstance(detail, dict):
+                codes = (detail.get("code"), detail.get("type"))
+    except (KeyError, TypeError, ValueError, RecursionError, OSError, HTTPException):
+        pass
+    if error.code == 404:
+        if any(code in ("model_not_found", "DeploymentNotFound") for code in codes):
+            return ("The provider could not find or grant access to the selected model or deployment "
+                    "(HTTP 404). Check the exact served model ID and the API key’s access.")
+        return ("The provider returned HTTP 404 with no recognized model error code. "
+                "Check its Chat Completions base URL in reviewer settings. Margin appends "
+                "/chat/completions automatically. Then verify the served model ID.")
+    if "credit_balance_exhausted" in codes:
+        billing = ("OpenAI Platform billing for the API key’s organization" if host == "api.openai.com"
+                   else "your provider’s billing dashboard")
+        return ("The provider reports an exhausted API credit balance (HTTP 429). "
+                f"Check the available balance in {billing} and retry once credits are available.")
+    if any(code in ("insufficient_quota", "billing_hard_limit_reached", "billing_hard_limit")
+           for code in codes):
+        if host == "api.openai.com":
+            return ("OpenAI reports insufficient API quota (HTTP 429). Check API billing, credit "
+                    "balance and usage limits for the organization that issued this key.")
+        return ("The provider reports insufficient API quota (HTTP 429). Check the account’s "
+                "available credits and spending limits before retrying.")
+    if any(code in ("rate_limit_exceeded", "rate_limit_error") for code in codes):
+        return ("The provider reports a temporary rate limit (HTTP 429). Wait before retrying "
+                "and space out requests. Check the model’s request and token limits if it persists.")
+    return ("The provider returned HTTP 429 without a specific cause. Wait before retrying. "
+            "If this continues, check both the provider’s rate limits and available API quota.")
+
+
 def _endpoint(value: str) -> tuple[str, str, bool]:
     """Normalize authority and trailing slash while preserving the endpoint path."""
     try:
@@ -204,8 +243,8 @@ class Reviewer:
             with self._http.open(request, timeout=120) as response:
                 raw = response.read(262145)
         except HTTPError as exc:
-            exc.close()
-            raise RuntimeError(f"The review provider returned HTTP {exc.code}. Check the model and provider settings.") from None
+            with exc:
+                raise RuntimeError(_provider_error_detail(exc, self.host)) from None
         except (URLError, OSError, HTTPException, ValueError):
             raise RuntimeError("Could not reach the review provider. Check its address and try again.") from None
         try:

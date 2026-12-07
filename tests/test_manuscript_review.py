@@ -143,6 +143,59 @@ class ManuscriptReviewTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "unreadable"):
                     reviewer.review(PASSAGE, "", [])
 
+    def test_404_distinguishes_structured_model_error_from_unknown_route(self):
+        reviewer = self.reviewer()
+        private = PASSAGE + " private-bearer-key"
+        def provider_error(code):
+            return json.dumps({"error": {"code": code, "message": private}}).encode()
+
+        for body, hint in [
+            (provider_error("model_not_found"), "API key’s access"),
+            (provider_error("DeploymentNotFound"), "API key’s access"),
+            (provider_error("not_found"), "base URL"),
+            (provider_error({"unexpected": private}), "base URL"),
+            (b"<html>model_not_found</html>", "base URL"),
+            (b" " * 8193 + provider_error("model_not_found"), "base URL"),
+        ]:
+            with self.subTest(hint=hint):
+                stream = io.BytesIO(body)
+                error = HTTPError("http://localhost:8000", 404, private, {}, stream)
+                with patch.object(reviewer._http, "open", side_effect=error):
+                    with self.assertRaisesRegex(RuntimeError, hint) as caught:
+                        reviewer.review(PASSAGE, "", [])
+                self.assertIn("HTTP 404", str(caught.exception))
+                self.assertNotIn(PASSAGE, str(caught.exception))
+                self.assertNotIn("private-bearer-key", str(caught.exception))
+                self.assertTrue(stream.closed)
+
+    def test_429_distinguishes_credit_balance_quota_rate_limits_and_unknown_causes(self):
+        private = PASSAGE + " private-bearer-key"
+        for host, code, kind, hint in [
+            ("api.openai.com", "credit_balance_exhausted", "insufficient_quota", "exhausted API credit balance"),
+            ("api.openai.com", "insufficient_quota", None, "OpenAI reports insufficient API quota"),
+            ("provider.example", None, "insufficient_quota", "provider reports insufficient API quota"),
+            ("provider.example", "billing_hard_limit_reached", None, "spending limits"),
+            ("api.openai.com", "rate_limit_exceeded", "tokens", "temporary rate limit"),
+            ("provider.example", None, None, "without a specific cause"),
+        ]:
+            with self.subTest(host=host, code=code, kind=kind):
+                reviewer = self.reviewer(f"https://{host}/v1", MARGIN_REVIEW_API_KEY="private-bearer-key")
+                stream = io.BytesIO(json.dumps({"error": {"message": private, "code": code,
+                                                         "type": kind}}).encode())
+                error = HTTPError(reviewer.base_url, 429, private, {}, stream)
+                with patch.object(reviewer._http, "open", side_effect=error):
+                    with self.assertRaisesRegex(RuntimeError, hint) as caught:
+                        reviewer.review(PASSAGE, "", [])
+                message = str(caught.exception)
+                self.assertIn("HTTP 429", message)
+                self.assertNotIn(PASSAGE, message)
+                self.assertNotIn("private-bearer-key", message)
+                if code == "credit_balance_exhausted":
+                    self.assertIn("OpenAI Platform billing", message)
+                if host != "api.openai.com":
+                    self.assertNotIn("OpenAI", message)
+                self.assertTrue(stream.closed)
+
     def test_end_to_end_loopback_request_and_structured_findings(self):
         seen = []
 
