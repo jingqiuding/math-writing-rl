@@ -30,6 +30,14 @@ let settingsDirty = false;
 let saving = false;
 let checking = false;
 let openLinkedSettings = location.hash === "#model-settings";
+let plan = {mode: "api_key", model: "", connected: false, signed_in: false, connecting: false};
+let planWorking = false;
+let planModels = [];
+let pollTimer = null;
+let pollDeadline = 0;
+const planSelect = byId("plan-model");
+const planFeedback = byId("plan-feedback");
+const authLink = byId("chatgpt-auth-link");
 
 function item(tag, className, text) {
   const node = document.createElement(tag);
@@ -55,12 +63,23 @@ function updateControls() {
   byId("query-detail").classList.toggle("over", longQuery);
   byId("query-detail").textContent = longQuery ? "Use up to 240 characters for the literature search."
     : "Crossref receives these keywords when you run a review. Leave blank to skip the search.";
-  runButton.disabled = busy || saving || checking || settingsDirty || !reviewerReady || !withinLimits || !passage.value.trim();
+  const locked = busy || saving || checking || planWorking;
+  const editingDestination = settingsDirty || (plan.mode === "chatgpt" && planSelect.value !== plan.model);
+  runButton.disabled = locked || plan.connecting || editingDestination || !reviewerReady || !withinLimits || !passage.value.trim();
   exampleButton.disabled = busy;
   exampleButton.hidden = Boolean(passage.value || bibliography.value || query.value);
-  byId("save-model").disabled = busy || saving || checking;
-  changeModel.disabled = busy || saving || checking;
-  byId("retry-status").disabled = saving || checking;
+  byId("save-model").disabled = locked || plan.connecting;
+  changeModel.disabled = locked;
+  byId("retry-status").disabled = locked;
+  byId("chatgpt-connect").disabled = locked || plan.connecting;
+  byId("chatgpt-switch").disabled = locked || plan.connecting;
+  byId("use-api").disabled = locked || plan.connecting;
+  byId("chatgpt-disconnect").disabled = locked;
+  byId("refresh-models").disabled = locked;
+  planSelect.disabled = locked || !planModels.length;
+  const selected = plan.mode === "chatgpt" && planSelect.value && planSelect.value === plan.model;
+  byId("use-plan").disabled = locked || !planSelect.value || Boolean(selected);
+  byId("use-plan").textContent = selected ? "Using ChatGPT plan" : "Use ChatGPT plan";
 }
 
 async function getJson(url, options) {
@@ -81,9 +100,9 @@ async function getJson(url, options) {
 
 function showSettings(open) {
   settingsForm.hidden = !open;
-  changeModel.hidden = !reviewerReady;
+  changeModel.hidden = !saved.ready && plan.mode === "api_key";
   changeModel.setAttribute("aria-expanded", String(open));
-  changeModel.textContent = open ? "Cancel changes" : "Change model";
+  changeModel.textContent = open ? "Cancel changes" : saved.ready ? "Change model" : "Configure API key";
 }
 
 function endpoint(value) {
@@ -112,26 +131,29 @@ function restoreSettings() {
 }
 
 function useStatus(status) {
-  saved = {model: status.model || "", base_url: status.base_url || "", host: status.host || "", has_key: Boolean(status.has_key)};
-  reviewerReady = Boolean(status.ready);
+  saved = {model: status.model || "", base_url: status.base_url || "", host: status.host || "",
+    has_key: Boolean(status.has_key), ready: Boolean(status.ready)};
   if (!settingsDirty) restoreSettings();
   keyHint();
-  showSettings(!reviewerReady || settingsDirty || openLinkedSettings);
+  showSettings((!saved.ready && plan.mode === "api_key") || settingsDirty || openLinkedSettings);
   openLinkedSettings = false;
-  byId("settings-current").textContent = reviewerReady
-    ? saved.model + " · " + (saved.base_url || saved.host) : status.detail || "Choose the model that will read your excerpt.";
-  byId("reviewer-detail").textContent = reviewerReady
-    ? "Run review sends your excerpt and bibliography to " + saved.model + " at " + saved.host + "."
-    : "Save your review model above to review your own excerpt.";
+  byId("settings-current").textContent = saved.ready
+    ? saved.model + " · " + (saved.base_url || saved.host) : "Configure a hosted or local provider.";
+  renderPlan();
   byId("retry-status").hidden = reviewerReady;
 }
 
 async function checkReviewer() {
-  if (saving || checking) return;
+  if (saving || checking || planWorking) return;
   checking = true;
   updateControls();
   try {
-    useStatus(await getJson("/api/review/status"));
+    const [status, connection] = await Promise.all([getJson("/api/review/status"), getJson("/api/chatgpt/status")]);
+    plan = connection;
+    if (plan.connected && !plan.connecting) await loadPlanModels();
+    else planModels = [];
+    useStatus(status);
+    if (plan.connecting && !pollTimer) startPolling();
   } catch (error) {
     reviewerReady = false;
     byId("reviewer-detail").textContent = error.message;
@@ -145,7 +167,7 @@ async function checkReviewer() {
 
 async function saveSettings(event) {
   event.preventDefault();
-  if (saving || checking || busy) return;
+  if (saving || checking || busy || planWorking || plan.connecting) return;
   saving = true;
   updateControls();
   for (const field of [modelId, providerUrl, providerKey]) field.readOnly = true;
@@ -157,6 +179,7 @@ async function saveSettings(event) {
     });
     providerKey.value = "";
     settingsDirty = false;
+    plan.mode = "api_key";
     useStatus(status);
     settingsFeedback.textContent = reviewerReady ? "Model settings saved." : status.detail || "Finish configuring the model.";
   } catch (error) {
@@ -167,6 +190,177 @@ async function saveSettings(event) {
     updateControls();
     if (settingsForm.hidden) changeModel.focus();
   }
+}
+
+function post(url, body = {}) {
+  return getJson(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+}
+
+function renderPlan() {
+  const active = plan.mode === "chatgpt";
+  reviewerReady = active ? Boolean(plan.connected && !plan.connecting && plan.model && planModels.includes(plan.model)) : saved.ready;
+  const account = typeof plan.account === "string" && plan.account ? " · " + plan.account : "";
+  const planDetail = byId("plan-detail");
+  if (plan.connecting) planDetail.textContent = "Finish sign-in in the ChatGPT tab, then return here.";
+  else if (plan.connected) planDetail.textContent = "Connected to ChatGPT" + account;
+  else if (plan.detail && (plan.signed_in || active)) planDetail.textContent = plan.detail;
+  else planDetail.textContent = "Review with your eligible ChatGPT Plus or Pro plan.";
+  byId("chatgpt-connect").hidden = plan.connected || plan.connecting;
+  byId("chatgpt-switch").hidden = !plan.registered || plan.connecting;
+  const disconnect = byId("chatgpt-disconnect");
+  disconnect.hidden = !(plan.signed_in || plan.connected || plan.connecting);
+  disconnect.textContent = plan.connecting ? "Cancel sign-in" : "Disconnect";
+  byId("plan-model-controls").hidden = !plan.connected || plan.connecting;
+  byId("refresh-models").hidden = !plan.connected || plan.connecting || planModels.length > 0;
+  byId("use-api").hidden = !active || !saved.ready;
+  byId("manage-plan-usage").hidden = !active || !plan.connected;
+  const reviewerDetail = byId("reviewer-detail");
+  if (active) {
+    reviewerDetail.textContent = reviewerReady
+      ? "Using ChatGPT plan · " + plan.model + ". Run review sends the excerpt and bibliography to OpenAI."
+      : "Connect your ChatGPT plan and select an available model to review this excerpt.";
+  } else {
+    reviewerDetail.textContent = reviewerReady
+      ? "Using API key · " + saved.model + ". Run review sends the excerpt and bibliography to " + saved.host + "."
+      : "Choose a ChatGPT plan or configure a provider above to review this excerpt.";
+  }
+  updateControls();
+}
+
+async function loadPlanModels() {
+  planModels = [];
+  planSelect.replaceChildren();
+  try {
+    const data = await getJson("/api/chatgpt/models");
+    if (!Array.isArray(data.models)) throw new Error("ChatGPT returned an unreadable model list.");
+    const labels = new Map((data.catalog || []).map(row => [row.slug, row.display_name]));
+    planModels = data.models.filter(slug => typeof slug === "string" && slug);
+    for (const slug of planModels) {
+      const name = labels.get(slug);
+      const option = item("option", "", name && name !== slug ? name + " (" + slug + ")" : slug);
+      option.value = slug;
+      planSelect.append(option);
+    }
+    if (planModels.includes(plan.model)) planSelect.value = plan.model;
+    if (!planModels.length) planFeedback.textContent = "No eligible review models were returned for this account.";
+  } catch (error) {
+    planFeedback.textContent = error.message;
+  }
+}
+
+async function chooseMode(mode, model = "") {
+  await post("/api/review/mode", mode === "chatgpt" ? {mode, model} : {mode});
+  plan.mode = mode;
+  if (mode === "chatgpt") plan.model = model;
+  restoreSettings();
+  showSettings(!saved.ready && mode === "api_key");
+  renderPlan();
+}
+
+async function planAction(action) {
+  if (planWorking || saving || checking || busy) return;
+  planWorking = true;
+  planFeedback.textContent = "";
+  updateControls();
+  try {
+    await action();
+  } catch (error) {
+    planFeedback.textContent = error.message;
+  } finally {
+    planWorking = false;
+    renderPlan();
+  }
+}
+
+function stopPolling() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  authLink.hidden = true;
+  authLink.removeAttribute("href");
+}
+
+function welcome() {
+  const flag = "margin.chatgpt.welcome";
+  try {
+    if (localStorage.getItem(flag)) return;
+    localStorage.setItem(flag, "seen");
+  } catch { /* A private browser session can still show the notice. */ }
+  if (!byId("plan-welcome").open) byId("plan-welcome").showModal();
+}
+
+async function pollConnection() {
+  if (!pollTimer) return;
+  try {
+    const result = await getJson("/api/chatgpt/status");
+    if (!pollTimer) return; // The author cancelled while the check was outstanding.
+    plan = result;
+    renderPlan();
+    if (!plan.connecting && plan.connected && (checking || planWorking || saving || busy)) {
+      pollTimer = setTimeout(pollConnection, 500);
+      return;
+    }
+    if (!plan.connecting && plan.connected) {
+      stopPolling();
+      await planAction(async () => {
+        await loadPlanModels();
+        if (plan.mode === "chatgpt" && !plan.model && planModels.length) {
+          await chooseMode("chatgpt", planModels[0]);
+        }
+        if (plan.mode === "chatgpt") welcome();
+      });
+      return;
+    }
+    if (!plan.connecting) {
+      stopPolling();
+      planFeedback.textContent = plan.detail || "Sign-in ended. You can try again.";
+      return;
+    }
+  } catch (error) {
+    planFeedback.textContent = error.message;
+  }
+  if (Date.now() >= pollDeadline) {
+    stopPolling();
+    planFeedback.textContent = "Sign-in timed out. Cancel the pending sign-in or refresh its status.";
+    byId("retry-status").hidden = false;
+    return;
+  }
+  pollTimer = setTimeout(pollConnection, 1600);
+}
+
+function startPolling() {
+  clearTimeout(pollTimer);
+  pollDeadline = Date.now() + 5 * 60 * 1000;
+  pollTimer = setTimeout(pollConnection, 800);
+}
+
+function connectPlan(newAccount = false) {
+  if (planWorking || checking || saving || busy) return;
+  // Reserve a tab during the click gesture; browsers may block one opened after fetch.
+  const tab = window.open("about:blank", "_blank");
+  if (tab) tab.opener = null;
+  planAction(async () => {
+    try {
+      const data = await post("/api/chatgpt/connect", newAccount ? {new_account: true} : {});
+      const url = new URL(data.url);
+      if (url.origin !== "https://auth.openai.com" || url.username || url.password) {
+        throw new Error("Margin received an unexpected sign-in address. Please retry.");
+      }
+      plan.mode = "chatgpt";
+      plan.model = "";
+      plan.connecting = true;
+      plan.connected = false;
+      restoreSettings();
+      showSettings(false);
+      authLink.href = url.href;
+      authLink.hidden = false;
+      startPolling();
+      if (tab && !tab.closed) tab.location.replace(url.href);
+      else planFeedback.textContent = "Use the sign-in link above to open ChatGPT in a new tab.";
+    } catch (error) {
+      if (tab && !tab.closed) tab.close();
+      throw error;
+    }
+  });
 }
 
 function setCount(count) {
@@ -288,7 +482,8 @@ async function requestReview(worked) {
     const data = worked ? await getJson("/api/review/example") : await getJson("/api/review", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: passage.value, bibliography: bibliography.value, query: query.value,
-        target: {model: saved.model, base_url: saved.base_url} })
+        target: plan.mode === "chatgpt" ? {mode: "chatgpt", model: plan.model}
+          : {model: saved.model, base_url: saved.base_url} })
     });
     if (version !== inputVersion) return;
     if (worked) {
@@ -318,6 +513,20 @@ byId("review-form").addEventListener("submit", event => {
 exampleButton.addEventListener("click", () => requestReview(true));
 byId("retry-status").addEventListener("click", checkReviewer);
 settingsForm.addEventListener("submit", saveSettings);
+byId("chatgpt-connect").addEventListener("click", () => connectPlan());
+byId("chatgpt-switch").addEventListener("click", () => connectPlan(true));
+byId("chatgpt-disconnect").addEventListener("click", () => planAction(async () => {
+  await post("/api/chatgpt/disconnect");
+  stopPolling();
+  plan = await getJson("/api/chatgpt/status");
+  planModels = [];
+  planSelect.replaceChildren();
+  planFeedback.textContent = "ChatGPT disconnected from Margin.";
+}));
+byId("use-plan").addEventListener("click", () => planAction(() => chooseMode("chatgpt", planSelect.value)));
+byId("use-api").addEventListener("click", () => planAction(() => chooseMode("api_key")));
+byId("refresh-models").addEventListener("click", () => planAction(loadPlanModels));
+planSelect.addEventListener("change", updateControls);
 window.addEventListener("hashchange", () => {
   if (location.hash === "#model-settings") showSettings(true);
 });

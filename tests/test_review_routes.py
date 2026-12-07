@@ -48,7 +48,7 @@ class ReviewRouteTests(TestCase):
             self.assertEqual(self.request("POST", route, settings)[0], 409)
         self.assertEqual(self.request("POST", route, settings, Origin="https://elsewhere.example")[0], 403)
         self.assertEqual(self.request("POST", route, {"model": 12})[0], 400)
-        self.assertEqual(saved, self.server.reviewer.status())
+        self.assertEqual(saved, self.server.review_status())
         code, body = self.request("POST", route, {"model": "my-proof-reviewer", "base_url": ""})
         self.assertEqual(code, 200)
         public = json.loads(body)
@@ -64,6 +64,49 @@ class ReviewRouteTests(TestCase):
         self.assertEqual(status, 409)
         self.reviewer.review.assert_not_called()
         search.assert_not_called()
+
+    def test_use_connected_plans_catalog_for_review_then_disconnect(self):
+        self.server.chatgpt = auth = Mock()
+        self.server.plan_reviewer = plan = Mock()
+        auth.start.return_value = {"url": "https://auth.openai.com/oauth/authorize?test=1"}
+        auth.status.return_value = {"connected": False, "connecting": False, "detail": "Connect"}
+        plan.catalog.return_value = [{"slug": "plan-test", "display_name": "Plan test"}]
+        code, body = self.request("POST", "/api/chatgpt/connect", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body), auth.start.return_value)
+        self.assertEqual(json.loads(self.request("GET", "/api/chatgpt/status")[1])["mode"], "chatgpt")
+        self.assertEqual(self.request("GET", "/api/chatgpt/models")[0], 400)
+        auth.status.return_value["connected"] = True
+        catalog = json.loads(self.request("GET", "/api/chatgpt/models")[1])
+        self.assertEqual(catalog["models"], ["plan-test"])
+        self.assertEqual(catalog["catalog"], plan.catalog.return_value)
+        self.assertEqual(self.request("POST", "/api/review/mode", {"mode": "chatgpt", "model": "unlisted"})[0], 400)
+        target = {"mode": "chatgpt", "model": "plan-test"}
+        self.assertEqual(self.request("POST", "/api/review/mode", target)[0], 200)
+        plan.review.return_value = {"findings": []}
+        code, body = self.request("POST", "/api/review", {"text": "Example.", "target": target})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)["mode"], "chatgpt")
+        plan.review.assert_called_once_with("plan-test", "Example.", "", [])
+        plan.review.side_effect = RuntimeError("ChatGPT plan usage limit reached.")
+        self.assertEqual(self.request("POST", "/api/review", {"text": "Example.", "target": target})[0], 503)
+        self.assertEqual(self.request("POST", "/api/review", {"text": "Legacy tab."})[0], 409)
+        self.assertEqual(self.request("POST", "/api/chatgpt/disconnect", {})[0], 200)
+        auth.sign_out.assert_called_once()
+        self.assertEqual(self.server.selection, ("chatgpt", ""))
+        self.assertEqual(self.request("POST", "/api/review", {"text": "Old tab.", "target": target})[0], 409)
+        self.reviewer.review.assert_not_called()
+        self.assertEqual(self.request("POST", "/api/review/mode", {"mode": "api_key"})[0], 200)
+        self.assertEqual(self.request("POST", "/api/review", {"text": "Example."})[0], 200)
+        self.reviewer.review.assert_called_once_with("Example.", "", [])
+
+    def test_cross_origin_and_busy_plan_actions_do_not_start_sign_in(self):
+        self.server.chatgpt = auth = Mock()
+        self.assertEqual(self.request("POST", "/api/chatgpt/connect", {},
+                                      Origin="https://elsewhere.example")[0], 403)
+        with self.server.review_lock:
+            self.assertEqual(self.request("POST", "/api/chatgpt/connect", {})[0], 409)
+        auth.start.assert_not_called()
 
     @patch("mathwriting_rl.polish_app.search_literature")
     def test_only_author_search_terms_go_to_crossref(self, search):

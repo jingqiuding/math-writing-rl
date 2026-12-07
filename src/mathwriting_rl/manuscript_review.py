@@ -180,6 +180,13 @@ def _grounded_findings(payload, text: str, bibliography: str, sources: list[dict
     return {"findings": findings}
 
 
+def review_input(text: str, bibliography: str, sources: list[dict]) -> str:
+    candidates = [{key: source.get(key) for key in ("id", "title", "authors", "year")}
+                  for source in sources if not _already_cited(source, bibliography)]
+    return json.dumps({"manuscript": text, "bibliography": bibliography, "candidates": candidates},
+                      ensure_ascii=False)
+
+
 class Reviewer:
     """Call one configured OpenAI-compatible chat-completions endpoint."""
 
@@ -228,12 +235,9 @@ class Reviewer:
     def review(self, text: str, bibliography: str, sources: list[dict]) -> dict:
         if self._error:
             raise RuntimeError(self._error)
-        candidates = [{key: s.get(key) for key in ("id", "title", "authors", "year")}
-                      for s in sources if not _already_cited(s, bibliography)]
-        instructions = {"manuscript": text, "bibliography": bibliography, "candidates": candidates}
         body = {"model": self.model, "messages": [
             {"role": "system", "content": REVIEW_INSTRUCTIONS},
-            {"role": "user", "content": json.dumps(instructions, ensure_ascii=False)},
+            {"role": "user", "content": review_input(text, bibliography, sources)},
         ], "response_format": {"type": "json_object"}, "stream": False}
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if self._key:

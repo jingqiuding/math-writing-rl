@@ -117,6 +117,20 @@ h2 { font: 400 26px/1.1 var(--serif); letter-spacing: -.045em; }
 .reviewer-settings > header, .settings-actions { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .reviewer-settings > header > div { min-width: 0; }
 .reviewer-settings h2 { font-size: 23px; }
+.review-method { padding: 14px 0; margin-bottom: 12px; border-bottom: 1px solid var(--rule); }
+.method-head, .method-actions, .plan-model-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.method-head { justify-content: space-between; }
+.method-head h3, .plan-model-controls label { font: 600 14px/1.45 var(--sans); }
+.chatgpt-button { display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 9px 17px; background: #000; color: #fff; border: 1px solid #000; border-radius: 6px; font: 600 14px/1.5 var(--sans); }
+.chatgpt-button:disabled { opacity: .65; }
+.plan-model-controls { margin-top: 10px; }
+.plan-model-controls select { font: 14px/1.4 var(--sans); padding: 7px 8px; max-width: 100%; color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; }
+.settings-link { color: var(--green); font: 600 13px/1.5 var(--sans); text-underline-offset: 3px; }
+#chatgpt-auth-link { display: inline-block; margin: 8px 0; }
+.plan-welcome { color: var(--ink); border: 1px solid var(--rule); border-radius: 8px; padding: 24px; width: min(420px, calc(100% - 32px)); background: var(--paper); }
+.plan-welcome::backdrop { background: #29282270; }
+.plan-welcome p { margin: 14px 0 20px; font: 15px/1.55 var(--sans); }
+.plan-welcome form { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .reviewer-settings #settings-current { margin-top: 3px; overflow-wrap: anywhere; }
 #settings-form { border-top: 1px solid var(--rule); margin-top: 14px; padding-top: 14px; }
 .settings-grid { display: grid; gap: 15px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
