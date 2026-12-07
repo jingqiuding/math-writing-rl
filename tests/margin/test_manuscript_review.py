@@ -40,6 +40,18 @@ class ManuscriptReviewTests(unittest.TestCase):
         with patch.object(reviewer._http, "open", return_value=io.BytesIO(completion(notes))):
             return reviewer.review(text, bibliography, [SOURCE])["findings"]
 
+    def test_background_passages_can_inform_a_review_but_cannot_anchor_a_note(self):
+        reviewer = self.reviewer()
+        context = "Section one assumes a bipartite graph."
+        response = completion([NOTE, {**NOTE, "quote": context}])
+        with patch.object(reviewer._http, "open", return_value=io.BytesIO(response)) as call:
+            findings = reviewer.review(PASSAGE, "", [], document_context=context)["findings"]
+        body = json.loads(call.call_args.args[0].data)
+        evidence = json.loads(body["messages"][-1]["content"])
+        self.assertEqual(evidence["document_context"], context)
+        self.assertEqual(evidence["manuscript"], PASSAGE)
+        self.assertEqual([f["quote"] for f in findings], [NOTE["quote"]])
+
     def test_configuration_checks_destination_without_network_access(self):
         self.assertTrue(self.reviewer("http://[::1]:8080/v1").status()["ready"])
         self.assertFalse(self.reviewer(MARGIN_REVIEW_MODEL="").status()["ready"])

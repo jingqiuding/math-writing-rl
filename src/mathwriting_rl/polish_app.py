@@ -6,15 +6,17 @@ import argparse
 import json
 import signal
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from .chatgpt_auth import ChatGPTAuth
 from .chatgpt_review import ChatGPTReviewer
 from .manuscript_review import Reviewer
+from .paper_input import PAPER_CHUNK_CHARACTERS, PAPER_MAX_BYTES, extract_paper
 from .polish_model import LocalEditor
 from .polish_suggestions import suggest_from_candidates
 from .review_evidence import search_literature, worked_example
@@ -22,12 +24,15 @@ from .review_evidence import search_literature, worked_example
 
 MAX_CHARACTERS = 4000
 REVIEW_LIMITS = {"text": 24000, "bibliography": 8000, "query": 240}
+SECTION_LIMITS = {**REVIEW_LIMITS, "text": PAPER_CHUNK_CHARACTERS, "document_context": 4000}
 # JSON may encode one supplementary character as two six-byte escape sequences.
 MAX_BODY_BYTES = 12 * MAX_CHARACTERS + 2048
 MAX_REVIEW_BODY_BYTES = 12 * sum(REVIEW_LIMITS.values()) + 2048
 POST_LIMITS = {
     "/api/suggest": MAX_BODY_BYTES,
     "/api/review": MAX_REVIEW_BODY_BYTES,
+    "/api/review/paper": PAPER_MAX_BYTES,
+    "/api/review/paper/section": 12 * sum(SECTION_LIMITS.values()) + 4096,
     "/api/review/settings": 65536,
     "/api/review/mode": 4096,
     "/api/chatgpt/connect": 4096,
@@ -52,6 +57,8 @@ class PolishServer(ThreadingHTTPServer):
         self.generation_lock = threading.Lock()
         self.reviewer = reviewer if reviewer is not None else Reviewer()
         self.review_lock = threading.Lock()
+        self.paper_import_lock = threading.Lock()
+        self._paper_search: tuple[str, float, list[dict]] | None = None
         self.chatgpt = chatgpt if chatgpt is not None else ChatGPTAuth()
         self.plan_reviewer = ChatGPTReviewer(self.chatgpt)
         self.plan_models: set[str] = set()
@@ -80,8 +87,20 @@ class PolishServer(ThreadingHTTPServer):
                 "target": {"revision": revision} if ready else None}
 
     def review_status(self) -> dict:
+        revision = self.connection_revision
         mode, model = self.selection
-        return {**self.reviewer.status(), "mode": mode, "plan_model": model}
+        return {**self.reviewer.status(), "mode": mode, "plan_model": model,
+                "connection_revision": revision}
+
+    def paper_sources(self, query: str) -> list[dict]:
+        # Consecutive sections use the same Crossref results. Cache only search
+        # terms and public records; the uploaded paper stays in the browser.
+        cached = self._paper_search
+        if cached and cached[0] == query and time.monotonic() < cached[1]:
+            return cached[2]
+        sources = search_literature(query)
+        self._paper_search = (query, time.monotonic() + 600, sources)
+        return sources
 
     def plan_status(self) -> dict:
         mode, model = self.selection
@@ -167,8 +186,11 @@ class PolishHandler(BaseHTTPRequestHandler):
         if path not in POST_LIMITS:
             self._json(HTTPStatus.NOT_FOUND, {"error": "Unknown request."})
             return
-        if self.headers.get_content_type() != "application/json":
-            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Send a JSON object."})
+        is_file = path == "/api/review/paper"
+        expected_type = "application/octet-stream" if is_file else "application/json"
+        if self.headers.get_content_type() != expected_type:
+            message = "Upload the paper as a file." if is_file else "Send a JSON object."
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": message})
             return
         try:
             size = int(self.headers.get("Content-Length", ""))
@@ -178,7 +200,11 @@ class PolishHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Missing or invalid request length."})
             return
         if size > POST_LIMITS[path]:
-            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "The request is too large."})
+            message = f"Choose a paper up to {PAPER_MAX_BYTES // 2**20} MiB." if is_file else "The request is too large."
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": message})
+            return
+        if is_file:
+            self._json(*self._import_paper(size))
             return
         try:
             data = json.loads(self.rfile.read(size).decode("utf-8"))
@@ -201,8 +227,8 @@ class PolishHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a passage."})
             return
-        if path == "/api/review":
-            self._json(*self._review(data))
+        if path in ("/api/review", "/api/review/paper/section"):
+            self._json(*self._review(data, paper=path.endswith("/section")))
             return
         if len(text) > MAX_CHARACTERS:
             self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
@@ -210,6 +236,22 @@ class PolishHandler(BaseHTTPRequestHandler):
             })
             return
         self._json(*self._suggest(text, data))
+
+    def _import_paper(self, size: int) -> tuple[HTTPStatus, dict]:
+        if not self.server.paper_import_lock.acquire(blocking=False):
+            return HTTPStatus.CONFLICT, {"error": "Another paper is being imported. Try again shortly."}
+        try:
+            filename = unquote(self.headers.get("X-Paper-Name", ""), errors="strict")
+            content = self.rfile.read(size)
+            if len(content) != size:
+                raise ValueError("The upload was interrupted. Choose the file again.")
+            return HTTPStatus.OK, extract_paper(filename, content)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
+        except RuntimeError as exc:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)}
+        finally:
+            self.server.paper_import_lock.release()
 
     def _suggest(self, text: str, data: dict) -> tuple[HTTPStatus, dict]:
         source = data.get("source", "local")
@@ -309,8 +351,9 @@ class PolishHandler(BaseHTTPRequestHandler):
         finally:
             server.review_lock.release()
 
-    def _review(self, data: dict) -> tuple[HTTPStatus, dict]:
-        for field, limit in REVIEW_LIMITS.items():
+    def _review(self, data: dict, *, paper: bool = False) -> tuple[HTTPStatus, dict]:
+        limits = SECTION_LIMITS if paper else REVIEW_LIMITS
+        for field, limit in limits.items():
             value = data.get(field, "")
             try:
                 if not isinstance(value, str):
@@ -325,6 +368,8 @@ class PolishHandler(BaseHTTPRequestHandler):
         if not self.server.review_lock.acquire(blocking=False):
             return HTTPStatus.CONFLICT, {"error": "The model connection is busy. Try again shortly."}
         try:
+            if paper and data.get("connection_revision") != self.server.connection_revision:
+                return HTTPStatus.CONFLICT, {"error": "The model connection changed. Start a new paper review with the selected model."}
             mode, model = self.server.selection
             if mode == "chatgpt":
                 status = self.server.chatgpt.status()
@@ -336,7 +381,7 @@ class PolishHandler(BaseHTTPRequestHandler):
                 model = status.get("model")
                 expected = {"model": model, "base_url": status.get("base_url")}
                 ready, detail = status["ready"], status["detail"]
-            if ("target" in data or mode == "chatgpt") and data.get("target") != expected:
+            if (paper or "target" in data or mode == "chatgpt") and data.get("target") != expected:
                 return HTTPStatus.CONFLICT, {"error": "The review model changed. Refresh model settings before running this review."}
             if not ready:
                 return HTTPStatus.SERVICE_UNAVAILABLE, {"error": detail}
@@ -345,16 +390,17 @@ class PolishHandler(BaseHTTPRequestHandler):
             warning = None
             if query:
                 try:
-                    sources = search_literature(query)
+                    sources = self.server.paper_sources(query) if paper else search_literature(query)
                     if not sources:
                         warning = "No Crossref records matched these search terms. Try a title or author."
                 except RuntimeError:
                     warning = "Crossref was unavailable. The review covers reasoning and simplifications."
             args = (data["text"], data.get("bibliography", ""), sources)
+            context = {"document_context": data.get("document_context", "")} if paper else {}
             if mode == "chatgpt":
-                report = self.server.plan_reviewer.review(model, *args)
+                report = self.server.plan_reviewer.review(model, *args, **context)
             else:
-                report = self.server.reviewer.review(*args)
+                report = self.server.reviewer.review(*args, **context)
             return HTTPStatus.OK, {
                 **report, "model": model, "mode": mode, "query": query, "source_count": len(sources),
                 "literature_warning": warning,

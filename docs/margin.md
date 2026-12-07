@@ -65,6 +65,23 @@ provider connection, and choosing **Local editor** uses the local LoRA.
 
 ## Review an argument
 
+Choose **Upload a whole paper** at the top of **Review** to import a text-based
+PDF, UTF-8 LaTeX, Markdown, or plain-text manuscript. Margin extracts the text
+locally and shows a preview with the number of sections. Files can be up to
+20 MiB with up to 500,000 extracted characters. PDF extraction uses Poppler’s
+`pdftotext`. For a scanned paper, run OCR first or use the text source. For a
+multi-file LaTeX project, upload the compiled PDF or a combined source file.
+[Open whole-paper review](http://127.0.0.1:8765/review#paper-upload)
+
+Check the extracted text, especially formulas and multi-column PDFs. Selecting
+a file keeps it on this computer. Starting the review sends the extracted
+sections to the selected model one at a time, with short excerpts from the
+opening and nearby sections for context. Each call can use plan allowance or
+API credits. Notes link back to the quoted text within their source section,
+identified by PDF page range or source line range. The progress display shows
+which sections have been reviewed. You can pause between sections or resume
+after a failed request while the page stays open.
+
 Open **Review** in Margin and choose **Try a worked example**. The example
 examines a greedy matching argument on four vertices. Each note quotes the
 passage, explains one issue and gives the author a concrete check or a shorter

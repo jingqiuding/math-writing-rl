@@ -20,9 +20,23 @@
   </header>
   <main class="frame">
     <header class="intro">
-      <h1>Review an <em>argument.</em></h1>
-      <p>Check a proof step, find related work, or explore a shorter argument.</p>
+      <h1>Review a <em>manuscript.</em></h1>
+      <p>Check a proof step, find related work, or review an entire paper section by section.</p>
     </header>
+    <section id="paper-upload" class="panel manuscript-source" aria-labelledby="source-title">
+      <h2 id="source-title">Manuscript</h2>
+      <div class="source-choices" role="group" aria-label="Manuscript source">
+        <button type="button" class="choice" id="use-excerpt" aria-pressed="true">Paste an excerpt</button>
+        <button type="button" class="choice" id="use-paper" aria-pressed="false">Upload a whole paper</button>
+      </div>
+      <div id="paper-upload-controls" hidden>
+        <label for="paper-file">Paper file</label>
+        <input id="paper-file" type="file" accept=".pdf,.tex,.txt,.md" aria-describedby="paper-file-hint">
+        <p id="paper-file-hint" class="field-hint">Choose a text-based PDF, LaTeX, plain text, or Markdown file. Margin extracts the text on this computer. Up to 20 MiB and 500,000 extracted characters.</p>
+        <p id="paper-file-status" class="settings-feedback" role="status"></p>
+        <ul id="paper-warnings" class="paper-warnings" hidden></ul>
+      </div>
+    </section>
     <section class="panel reviewer-settings" id="model-settings" aria-labelledby="settings-title">
       <h2 id="settings-title">Model connection for Polish and Review</h2>
       <section class="review-method" id="chatgpt-plan" aria-labelledby="plan-title">
@@ -81,12 +95,18 @@
     <div class="workbench review-workbench">
       <form class="panel" id="review-form">
         <header class="panel-head">
-          <h2><label for="passage">Manuscript excerpt</label></h2>
+          <h2 id="passage-title">Manuscript excerpt</h2>
           <button id="worked-example" type="button" class="text-button">Try a worked example <span aria-hidden="true">↗</span></button>
         </header>
-        <textarea id="passage" spellcheck="false" aria-describedby="passage-count"
-          placeholder="Paste the claim and its proof, including any assumptions it uses…"></textarea>
-        <div id="passage-count" class="review-counter">0 / 24,000 characters</div>
+        <div id="excerpt-fields">
+          <textarea id="passage" spellcheck="false" aria-labelledby="passage-title" aria-describedby="passage-count"
+            placeholder="Paste the claim and its proof, including any assumptions it uses…"></textarea>
+          <div id="passage-count" class="review-counter">0 / 24,000 characters</div>
+        </div>
+        <div id="paper-preview" hidden>
+          <div class="paper-section-nav"><label for="paper-section">Section</label><select id="paper-section"></select></div>
+          <textarea id="paper-text" readonly spellcheck="false" aria-label="Extracted section text"></textarea>
+        </div>
         <div class="review-context">
           <details id="references">
             <summary>Bibliography <span>(optional)</span></summary>
@@ -105,7 +125,10 @@
             <a id="manage-plan-usage" class="settings-link" href="https://chatgpt.com/settings/usage" rel="noopener noreferrer" target="_blank" hidden>Manage usage ↗</a>
             <button class="text-button" id="retry-status" type="button" hidden>Refresh model status</button>
           </div>
-          <button id="run-review" class="primary-button" type="submit" disabled>Run review <span aria-hidden="true">→</span></button>
+          <div class="review-run-actions">
+            <button id="run-review" class="primary-button" type="submit" disabled>Run review <span aria-hidden="true">→</span></button>
+            <button id="pause-review" class="text-button" type="button" hidden>Pause after this section</button>
+          </div>
         </div>
       </form>
       <section class="panel notes-panel" aria-labelledby="notes-title">
